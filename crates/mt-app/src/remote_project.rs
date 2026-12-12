@@ -50,6 +50,7 @@ use crate::ssh_panel::{
 };
 use crate::store::{AppStore, StoreEvent};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 const SIDEBAR_W: f32 = 176.0;
 
@@ -553,6 +554,7 @@ fn render_list(state: &Entity<AddRemotePanel>, frame: &Frame) -> AnyElement {
             let selected = frame.connection_id == id;
             conn_card(SharedString::from(format!("remote-row-{id}")), selected)
                 .cursor_pointer()
+                .wave_rounded(px(6.0))
                 // 单选钮:实心圆点表示选中(与 `ui::checkbox` 同尺寸)
                 .child(
                     div()

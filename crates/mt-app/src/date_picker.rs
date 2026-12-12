@@ -61,6 +61,7 @@ use crate::motion_kit::{KeyedSwap, PushAxis, push_pair};
 use crate::overlay;
 use crate::overlay_motion::{self, Presence, RevealOrigin, chrome_style, reveal_box};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 // ─── 图标(0..1 单位方框,与 `mt_ui::icons::vector` 同约定)────────
 
@@ -322,6 +323,7 @@ impl DatePicker {
             .cursor_pointer()
             .text_color(ui::text_muted())
             .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+            .wave_rounded(px(4.0))
             .tip(tip)
             .on_click(cx.listener(move |this: &mut Self, _, _window, cx| {
                 this.step_month(delta, cx);
@@ -371,6 +373,13 @@ impl DatePicker {
                         .when(enabled, |el| {
                             el.cursor_pointer()
                                 .when(!selected, |el| el.hover(|el| el.bg(ui::border_subtle())))
+                                .map(|el| {
+                                    if selected {
+                                        el.wave_tint(px(4.0), ui::bg_base())
+                                    } else {
+                                        el.wave_rounded(px(4.0))
+                                    }
+                                })
                                 .on_click(cx.listener(move |this: &mut Self, _, window, cx| {
                                     this.pick(date, window, cx);
                                 }))
@@ -583,6 +592,7 @@ pub fn trigger_button(
         .cursor_pointer()
         .text_color(ui::text_muted())
         .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+        .wave_rounded(px(4.0))
         .tip(tip)
         .on_click(move |event: &gpui::ClickEvent, window, cx| {
             let at = event.position();

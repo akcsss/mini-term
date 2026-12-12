@@ -35,6 +35,7 @@ use mt_ui::tooltip::TooltipExt as _;
 use crate::git::ui::{ICON_CHECK, ICON_COPY};
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 「已复制」停留多久。命令库(`command_library::popover` 的 `COPIED_MS`)与
 /// SSH 交互浮层(`ssh_activity::view` 的 `COPIED_FOR`)都是这一档。
@@ -161,6 +162,7 @@ fn render_actions(
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(|el| el.bg(ui::border_subtle()))
+            .wave_rounded(px(4.0))
             .tip(t("fileViewer", "copyCode"))
             // 按下不起窗口级拖选(代码块所在的 TextView 可选中),口径同
             // `title_bar::drag_area`;不停止冒泡,外层拿焦点照旧

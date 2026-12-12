@@ -77,6 +77,7 @@ use crate::prompt::{autofocus, close_guarded, open_guarded};
 use crate::store::AppStore;
 use crate::tree::StatusLight;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 actions!(
     mini_term,
@@ -889,6 +890,7 @@ impl ProjectSwitcher {
             .cursor_pointer()
             .when(is_cursor, |el| el.bg(ui::accent_subtle()))
             .when(!is_cursor, |el| el.hover(|el| el.bg(ui::border_subtle())))
+            .wave_rounded(px(4.0))
             // 原版是 onMouseEnter 把游标挪过来
             .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                 if *hovered && this.cursor != idx {

@@ -32,6 +32,7 @@ use mt_ui::icons::vector::{Geom, Ink, Shape, VectorIcon};
 use mt_ui::icons::{StatusDot, StatusKind};
 use mt_ui::rgb8;
 use mt_ui::theme_bridge::{AppliedThemePack, ThemeSlot};
+use mt_ui::wave::WaveExt as _;
 
 use crate::tree::StatusLight;
 
@@ -298,6 +299,11 @@ thread_local! {
 
 /// 换一整套配色(换主题包 / 切亮暗)。**唯一替换点**。
 pub fn set_palette(palette: Palette) {
+    mt_ui::wave::set_palette(mt_ui::wave::WavePalette {
+        accent: palette.accent,
+        foreground: palette.text_primary,
+        is_light: palette.bg_base.l > 0.55,
+    });
     CURRENT.with(|p| *p.borrow_mut() = palette);
 }
 
@@ -620,7 +626,7 @@ pub fn diff_gray_edge() -> Hsla {
 // 面板/Modal 里反复出现的三种东西:次要按钮、主按钮、区块标题。写死在各处的话
 // 改一次配色要翻十个文件,而 i18n 与主题桥都指着这一张表做替换点。
 
-/// 次要按钮(边框 + 淡色文字,hover 转 accent)。
+/// 次要按钮(边框 + 淡色文字,hover 转 accent,带点击水波纹与移入选中波动)。
 pub fn ghost_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
     div()
         .id(id)
@@ -636,10 +642,11 @@ pub fn ghost_button(id: impl Into<ElementId>, label: impl Into<String>) -> State
         .text_color(text_secondary())
         .cursor_pointer()
         .hover(|el| el.border_color(accent()).text_color(accent()))
+        .wave_rounded(px(4.0))
         .child(label.into())
 }
 
-/// 主按钮(实心 accent)。
+/// 主按钮(实心 accent,带亮色对比水波纹与移入波动)。
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
     div()
         .id(id)
@@ -654,10 +661,11 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<String>) -> Sta
         .text_color(bg_base())
         .cursor_pointer()
         .hover(|el| el.opacity(0.9))
+        .wave_tint(px(4.0), bg_base())
         .child(label.into())
 }
 
-/// 危险动作按钮(删除类)。
+/// 危险动作按钮(删除类,带红色水波纹与移入波动)。
 ///
 /// **单独一个函数而不是 `ghost_button(..).hover(..)`** —— gpui 的 `Div` 只允许设一次
 /// hover 样式,第二次直接 panic(`hover style already set`),而 `ghost_button`
@@ -677,6 +685,7 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stat
         .text_color(text_secondary())
         .cursor_pointer()
         .hover(|el| el.border_color(color_error()).text_color(color_error()))
+        .wave_tint(px(4.0), color_error())
         .child(label.into())
 }
 
@@ -843,7 +852,7 @@ pub fn setting_row(
 /// 只让**刚翻的那一颗**动(设置页的 `widgets::knob_toggle`,`fold_motion::FlipTweens` +
 /// [`mt_ui::motion::TOGGLE_KNOB`]);静止的开关传 0 / 1。
 pub fn toggle_at(id: impl Into<ElementId>, travel: f32) -> Stateful<Div> {
-    let (knob_left, bg) = toggle_frame(travel);
+    let (knob_left, knob_width, bg) = toggle_frame_stretched(travel);
     div()
         .id(id)
         .relative()
@@ -853,20 +862,36 @@ pub fn toggle_at(id: impl Into<ElementId>, travel: f32) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .bg(bg)
+        .wave_full()
         .child(
             div()
                 .absolute()
                 .top(px(2.0))
                 .left(px(knob_left))
-                .w(px(16.0))
+                .w(px(knob_width))
                 .h(px(16.0))
                 .rounded_full()
                 .bg(white()),
         )
 }
 
-/// 开关在行程 `travel` 处的(滑块 left, 底色)。滑块 2 → 18 线性走,底色在 RGB 空间里从
-/// `border_strong` 过渡到 `accent`(HSL 插值会绕色相环,中途冒出不相干的颜色)。
+/// 开关在行程 `travel` 处的(滑块 left, 滑块宽度, 底色)。
+///
+/// 允许 `SpringSnappy` 在两端微过冲(`-0.06..=1.06`,不撞破胶囊边界),
+/// 行程中段圆球水平柔和拉伸最多 `2.5px` 再回弹成 `16px` 正圆,呈现自然物理弹性。
+fn toggle_frame_stretched(travel: f32) -> (f32, f32, Hsla) {
+    let clamped = travel.clamp(0.0, 1.0);
+    // 中段(travel ≈ 0.5)拉伸最明显,两端精确回到 16px
+    let mid = (clamped * std::f32::consts::PI).sin().max(0.0);
+    let stretch = 2.5 * mid;
+    let width = 16.0 + stretch;
+    let center = (2.0 + 8.0) + 16.0 * travel.clamp(-0.06, 1.06);
+    let left = (center - width * 0.5).clamp(1.2, 36.0 - 1.2 - width);
+    (left, width, mix_rgb(border_strong(), accent(), clamped))
+}
+
+/// 开关在行程 `travel` 处的(滑块 left, 底色)。保留给现有单测。
+#[cfg(test)]
 fn toggle_frame(travel: f32) -> (f32, Hsla) {
     let t = travel.clamp(0.0, 1.0);
     (2.0 + 16.0 * t, mix_rgb(border_strong(), accent(), t))
@@ -906,6 +931,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
         .cursor_pointer()
         .border_color(if checked { accent() } else { border_strong() })
         .when(checked, |el| el.bg(accent()))
+        .wave_rounded(px(3.0))
         .when(checked, |el| {
             el.child(
                 div()
@@ -947,6 +973,7 @@ pub fn choice_button(
                 .text_color(text_secondary())
                 .border_color(border_default())
         })
+        .wave_rounded(px(4.0))
         .child(label.into())
 }
 
@@ -1006,6 +1033,7 @@ pub fn font_size_slider(
                 .flex()
                 .items_center()
                 .cursor_pointer()
+                .wave_rounded(px(2.0))
                 .child(
                     div()
                         .w_full()
@@ -1367,5 +1395,106 @@ mod tests {
         assert_eq!(with_alpha(light_subtle, 0.0).a, 0.0);
         assert_eq!(with_alpha(light_subtle, -1.0).a, 0.0);
         assert_eq!(with_alpha(opaque, 2.0).a, 1.0);
+    }
+
+    #[gpui::test]
+    fn 波动层不挡点击也不改变布局尺寸(cx: &mut gpui::TestAppContext) {
+        use gpui::{Bounds, Context, MouseButton, Pixels, Render, Window, canvas, point};
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        struct WaveHost {
+            hits: Rc<RefCell<Vec<&'static str>>>,
+            wave_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+            plain_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+        }
+
+        impl Render for WaveHost {
+            fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                let hits_btn = self.hits.clone();
+                let hits_box = self.hits.clone();
+                let wb = self.wave_bounds.clone();
+                let pb = self.plain_bounds.clone();
+                div()
+                    .size(px(300.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .p(px(16.0))
+                    .child(
+                        div()
+                            .id("wave-test-btn")
+                            .w(px(120.0))
+                            .h(px(32.0))
+                            .wave_rounded(px(4.0))
+                            .on_click(move |_, _, _| hits_btn.borrow_mut().push("wave-btn"))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| wb.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child("Click"),
+                    )
+                    .child(
+                        div()
+                            .id("plain-test-btn")
+                            .w(px(120.0))
+                            .h(px(32.0))
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| pb.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child("Click"),
+                    )
+                    .child(mt_ui::wave::wave_box(
+                        "wave-box-test",
+                        div()
+                            .id("boxed-inner")
+                            .w(px(120.0))
+                            .h(px(32.0))
+                            .on_click(move |_, _, _| hits_box.borrow_mut().push("wave-box"))
+                            .child("Boxed"),
+                        px(6.0),
+                        None,
+                    ))
+            }
+        }
+
+        let hits = Rc::new(RefCell::new(Vec::new()));
+        let wave_bounds = Rc::new(Cell::new(None));
+        let plain_bounds = Rc::new(Cell::new(None));
+        let host = WaveHost {
+            hits: hits.clone(),
+            wave_bounds: wave_bounds.clone(),
+            plain_bounds: plain_bounds.clone(),
+        };
+        let (_, cx) = cx.add_window_view(|_, _| host);
+        cx.run_until_parked();
+
+        let wb = wave_bounds.get().expect("wave 按钮已布局");
+        let pb = plain_bounds.get().expect("普通按钮已布局");
+        assert_eq!(wb.size, pb.size, "挂载波动层不得改变按钮布局尺寸");
+
+        let btn_center = wb.center();
+        cx.simulate_mouse_move(btn_center, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(btn_center, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(btn_center, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        // 点击第三个 wave_box（位于第二个按钮下方 32+12）
+        let box_center = point(pb.center().x, pb.bottom() + px(12.0) + px(16.0));
+        cx.simulate_mouse_move(box_center, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(box_center, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(box_center, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        assert_eq!(hits.take(), vec!["wave-btn", "wave-box"]);
     }
 }

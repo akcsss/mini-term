@@ -63,10 +63,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rems,
+    AnyElement, AnyView, App, AppContext, Bounds, ContentMask, Context, Element, ElementId,
+    GlobalElementId, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
+    ParentElement, Pixels, Refineable as _, Render, SharedString, StatefulInteractiveElement,
+    Style, Styled, Window, div, point, px, rems, size,
 };
 use gpui_component::{ActiveTheme, h_flex, text::Text};
+
+use crate::motion::{TOOLTIP_IN, Transition};
 
 /// 鼠标要在元素上停多久才弹提示。
 ///
@@ -86,6 +90,24 @@ thread_local! {
     /// 最近一次打断的时刻(见模块注释「打断」一节)。gpui 的视图全在主线程,
     /// 一份 `thread_local` 足够,单测也天然一线程一份。
     static LAST_INTERRUPT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// 最近一次弹出气泡的时刻:短时间内连续在工具栏相邻按钮间移动时跳过重复弹出动画
+    /// (Emil Kowalski 的工具栏热身口径:首个有弹性弹出,相邻切得利落)。
+    static LAST_TOOLTIP_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// 连续弹出气泡的「热身」宽限窗:刚看过一条气泡后 350ms 内移到相邻项时直达终态。
+const WARM_POP_WINDOW: Duration = Duration::from_millis(350);
+
+fn tooltip_enter_transition(now: Instant) -> Transition {
+    let warm = LAST_TOOLTIP_AT.with(|cell| {
+        let prev = cell.replace(Some(now));
+        prev.is_some_and(|at| now.saturating_duration_since(at) < WARM_POP_WINDOW)
+    });
+    if warm {
+        Transition::settled(TOOLTIP_IN)
+    } else {
+        Transition::new(TOOLTIP_IN)
+    }
 }
 
 /// 记一次打断:此刻还在等待中的提示不再弹出,已经弹出的收起。
@@ -201,6 +223,7 @@ enum TooltipContent {
 /// 停留时长不归它管 —— 那是元素侧的 [`TooltipExt`] / `tooltip_show_delay`。
 pub struct Tooltip {
     content: TooltipContent,
+    enter: Transition,
 }
 
 impl Tooltip {
@@ -208,6 +231,7 @@ impl Tooltip {
     pub fn new(text: impl Into<Text>) -> Self {
         Self {
             content: TooltipContent::Text(text.into()),
+            enter: tooltip_enter_transition(Instant::now()),
         }
     }
 
@@ -221,6 +245,7 @@ impl Tooltip {
             content: TooltipContent::Element(Box::new(move |window, cx| {
                 builder(window, cx).into_any_element()
             })),
+            enter: tooltip_enter_transition(Instant::now()),
         }
     }
 
@@ -230,34 +255,227 @@ impl Tooltip {
     }
 }
 
+/// 气泡弹出外框:从左上锚点(靠近鼠标光标)以 `SpringPop` 舒展弹出超过约 6.4% 再柔和回缩到正常比例,
+/// 布局按终尺寸不变、内容全程连续轻柔随动(零断层、零重排),播完即停零开销。
+struct TooltipPop {
+    child: AnyElement,
+    chrome: Style,
+    progress: f32,
+}
+
+struct TooltipPopPrepaint {
+    frame: Bounds<Pixels>,
+    mask: Option<Bounds<Pixels>>,
+}
+
+/// 按进度算出气泡当前绘制矩形(原点在左上角,0..1 从饱满小框展开,>1.0 向右下等比膨出再回缩)。
+fn tooltip_pop_rect(progress: f32, target: Bounds<Pixels>) -> Bounds<Pixels> {
+    const START_W: f32 = 0.40;
+    const START_H: f32 = 0.34;
+    const MAX_OVER: f32 = 0.12;
+    let p = progress.max(0.0);
+    if (p - 1.0).abs() < 1e-4 {
+        return target;
+    }
+    let w = f32::from(target.size.width).max(0.0);
+    let h = f32::from(target.size.height).max(0.0);
+    let (cw, ch) = if p > 1.0 {
+        let scale = 1.0 + (p - 1.0).min(MAX_OVER);
+        (w * scale, h * scale)
+    } else {
+        (
+            w * (START_W + (1.0 - START_W) * p),
+            h * (START_H + (1.0 - START_H) * p),
+        )
+    };
+    Bounds::new(target.origin, size(px(cw), px(ch)))
+}
+
+/// 气泡内容相对终位的连续微随动(全程 C∞ 光滑,在 `progress = 1.0` 处无任何速度跳变):
+/// 展开段从左上锚点轻柔涌出几像素,过冲段顺势轻柔呼吸约 1px 后回落归零。
+fn tooltip_content_shift(progress: f32, target: Bounds<Pixels>) -> (f32, f32) {
+    let p = progress.max(0.0);
+    if (p - 1.0).abs() < 1e-4 {
+        return (0.0, 0.0);
+    }
+    let u = p - 1.0;
+    let axis = |dim: f32| {
+        if dim <= 1e-3 {
+            return 0.0;
+        }
+        let cap = (dim * 0.05).clamp(2.5, 6.0);
+        let slope = (dim * 0.14).clamp(10.0, 20.0);
+        cap * ((slope * u) / cap).tanh()
+    };
+    (
+        axis(f32::from(target.size.width)),
+        axis(f32::from(target.size.height)),
+    )
+}
+
+fn tooltip_edge_opacity(progress: f32) -> f32 {
+    const FADE_EDGE: f32 = 0.36;
+    let p = progress.max(0.0);
+    if p >= FADE_EDGE {
+        return 1.0;
+    }
+    let u = (p / FADE_EDGE).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+impl Element for TooltipPop {
+    type RequestLayoutState = ();
+    type PrepaintState = TooltipPopPrepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> TooltipPopPrepaint {
+        let frame = tooltip_pop_rect(self.progress, bounds);
+        let settled = (self.progress - 1.0).abs() < 1e-4;
+        let mask = (!settled).then_some(frame);
+        let (dx, dy) = tooltip_content_shift(self.progress, bounds);
+        let shift = point(px(dx), px(dy));
+        let has_shift = dx.abs() > 1e-3 || dy.abs() > 1e-3;
+        let alpha = tooltip_edge_opacity(self.progress);
+        let prepaint_inner = |child: &mut AnyElement, window: &mut Window, cx: &mut App| match mask
+        {
+            Some(m) => {
+                window.with_content_mask(Some(ContentMask { bounds: m }), |window| {
+                    if has_shift {
+                        window.with_element_offset(shift, |window| {
+                            child.prepaint(window, cx);
+                        });
+                    } else {
+                        child.prepaint(window, cx);
+                    }
+                });
+            }
+            None => {
+                child.prepaint(window, cx);
+            }
+        };
+        if alpha < 1.0 - 1e-4 {
+            let mut layer = Interactivity::default();
+            layer.base_style.opacity = Some(alpha);
+            let child = &mut self.child;
+            layer.prepaint(
+                None,
+                None,
+                frame,
+                frame.size,
+                window,
+                cx,
+                |_, _, _, window, cx| prepaint_inner(child, window, cx),
+            );
+        } else {
+            prepaint_inner(&mut self.child, window, cx);
+        }
+        TooltipPopPrepaint { frame, mask }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        prepaint: &mut TooltipPopPrepaint,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut style = self.chrome.clone();
+        let strength = self.progress.clamp(0.0, 1.0);
+        for shadow in style.box_shadow.iter_mut() {
+            shadow.color.a *= strength;
+        }
+        let mask = prepaint.mask;
+        let frame = prepaint.frame;
+        let alpha = tooltip_edge_opacity(self.progress);
+        let child = &mut self.child;
+        let mut paint_inner = |window: &mut Window, cx: &mut App| {
+            style.paint(frame, window, cx, |window, cx| match mask {
+                Some(m) => window.with_content_mask(Some(ContentMask { bounds: m }), |window| {
+                    child.paint(window, cx);
+                }),
+                None => child.paint(window, cx),
+            });
+        };
+        if alpha < 1.0 - 1e-4 {
+            let mut layer = Interactivity::default();
+            layer.base_style.opacity = Some(alpha);
+            layer.paint(None, None, frame, None, window, cx, |_, window, cx| {
+                paint_inner(window, cx);
+            });
+        } else {
+            paint_inner(window, cx);
+        }
+    }
+}
+
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let progress = self.enter.drive(window);
         let content = match &self.content {
             TooltipContent::Text(text) => div().child(text.clone()),
             TooltipContent::Element(builder) => div().child(builder(window, cx)),
         };
 
-        // 气泡本体。样式抄自 gpui-component 的 Tooltip,只改字号 ——
-        // 外面那层 div 是上游留的:m_3 是相对鼠标的偏移,写在子级才生效。
+        let mut chrome_el = div()
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_md()
+            .rounded(px(6.));
+        let mut chrome = Style::default();
+        chrome.refine(chrome_el.style());
+
+        // 气泡本体。样式抄自 gpui-component 的 Tooltip,底框交给 TooltipPop 按弹簧进度绘,
+        // 外面那层 div 留着:m_3 是相对鼠标的偏移,写在子级才生效。
         div()
             .child(
-                h_flex()
-                    // 视图测试按它认「气泡弹出来了」（只在 debug 构建里记录）
-                    .debug_selector(|| "mt-tooltip".into())
-                    .font_family(cx.theme().font_family.clone())
-                    .m_3()
-                    .bg(cx.theme().popover)
-                    .text_color(cx.theme().popover_foreground)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .shadow_md()
-                    .rounded(px(6.))
-                    .justify_between()
-                    .py_0p5()
-                    .px_2()
-                    .text_size(rems(TOOLTIP_FONT_SIZE))
-                    .gap_3()
-                    .child(content),
+                div().m_3().child(TooltipPop {
+                    chrome,
+                    progress,
+                    child: h_flex()
+                        // 视图测试按它认「气泡弹出来了」（只在 debug 构建里记录）
+                        .debug_selector(|| "mt-tooltip".into())
+                        .font_family(cx.theme().font_family.clone())
+                        .text_color(cx.theme().popover_foreground)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .rounded(px(6.))
+                        .justify_between()
+                        .py_0p5()
+                        .px_2()
+                        .text_size(rems(TOOLTIP_FONT_SIZE))
+                        .gap_3()
+                        .child(content)
+                        .into_any_element(),
+                }),
             )
             .into_any_element()
     }

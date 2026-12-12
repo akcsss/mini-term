@@ -24,6 +24,7 @@ use crate::remote_notify::{
     self, BARK_DEFAULT_SERVER, Channel, PushSecret, TELEGRAM_DEFAULT_API, WEBHOOK_PLACEHOLDERS,
 };
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::SettingsView;
 use super::widgets::{banner, page_root, section, toggle_row};
@@ -502,6 +503,7 @@ impl SettingsView {
                     .py(px(8.0))
                     .cursor_pointer()
                     .hover(|el| el.bg(ui::border_subtle()))
+                    .wave_rounded(px(4.0))
                     .child(ui::checkbox(
                         SharedString::from(format!("remote-check-{}", channel.key())),
                         checked,

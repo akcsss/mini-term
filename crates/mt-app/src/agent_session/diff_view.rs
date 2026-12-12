@@ -41,6 +41,7 @@ use mt_ui::tooltip::TooltipExt as _;
 use crate::i18n::{t, tr};
 use crate::notify::ToastKind;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{
@@ -242,6 +243,7 @@ fn render_diff_row(
         .when(openable, |el| {
             el.cursor_pointer()
                 .hover(|s| s.underline())
+                .wave_rounded(px(3.0))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let store = crate::store::AppStore::global(cx);
@@ -270,6 +272,7 @@ fn render_diff_row(
         .when(has_body, |el| {
             el.cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
+                .wave_rounded(px(6.0))
                 .on_click(move |_, _window, cx| {
                     view_toggle.update(cx, |this, cx| this.toggle_expanded(&toggle_key, cx));
                 })
@@ -343,6 +346,7 @@ fn render_diff_row(
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .tip(t("agentSession", "copyDiff"))
             .child(icon(
                 if is_copied { ICON_CHECK } else { ICON_COPY },
@@ -443,6 +447,7 @@ pub(super) fn render_turn_diff_summary_card(
                 .opacity(0.0)
                 .group_hover(group_name.clone(), |s| s.opacity(1.0))
                 .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(6.0))
                 .tip(t("agentSession", "turnDiffHide"))
                 .child(icon(ICON_EYE_OFF, 14.0, faint))
                 .on_click(move |_, _window, cx| {
@@ -490,6 +495,7 @@ pub(super) fn render_turn_diff_summary_card(
                     .items_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_body))
+                    .wave_rounded(px(6.0))
                     .text_color(faint)
                     .child(tr!("agentSession", "showMoreFiles", count = hidden_count))
                     .on_click(move |_, _window, cx| {
@@ -617,6 +623,7 @@ fn render_turn_diff_file_row(
         .when(!deleted, |el| {
             el.cursor_pointer()
                 .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_body))
+                .wave_rounded(px(6.0))
                 .on_click(move |_, window, cx| {
                     let store = crate::store::AppStore::global(cx);
                     crate::workbench_area::open_active_file(
@@ -641,6 +648,7 @@ fn render_turn_diff_file_row(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(6.0))
         .tip(tr!(
             "agentSession",
             "turnDiffShowDiff",

@@ -42,6 +42,7 @@ use crate::i18n::t;
 use crate::image_lightbox::{ImageLightbox, ImageLightboxEvent};
 use crate::prompt::{Confirm, show_alert};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// markdown 预览的分块缓存。key 是「源码 + 所在目录」,两者都没变就复用。
 ///
@@ -539,6 +540,7 @@ fn md_image_placeholder(
         .when_some(open, |el, url| {
             el.cursor_pointer()
                 .hover(|el| el.text_color(ui::text_primary()))
+                .wave_rounded(px(4.0))
                 .on_click(move |_: &ClickEvent, _window, cx| {
                     cx.stop_propagation();
                     cx.open_url(&url);
@@ -699,6 +701,7 @@ impl FileViewer {
                         .max_w_full()
                         .min_w_0()
                         .cursor_pointer()
+                        .wave_rounded(px(4.0))
                         .on_click(cx.listener(move |this, _event, _window, cx| {
                             cx.stop_propagation();
                             this.approved_remote_images.insert(approved_url.clone());
@@ -762,6 +765,7 @@ impl FileViewer {
                     .max_w_full()
                     .min_w_0()
                     .cursor_pointer()
+                    .wave_rounded(px(4.0))
                     .when(!lightbox_open, |el| el.tip(tip))
                     .on_click(move |_: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
@@ -813,6 +817,7 @@ impl FileViewer {
                 .id(id)
                 .debug_selector(move || debug_id.to_string())
                 .cursor_pointer()
+                .wave_rounded(px(4.0))
                 // 浮层开着时把提示摘掉(理由见 `render_md_mermaid` 注释)
                 .when(!lightbox_open, |el| el.tip(tip))
                 // 阻断左键按下冒泡:图片嵌在 `TextView::selectable(true)` 内时,
@@ -1000,6 +1005,7 @@ impl FileViewer {
                     .max_w_full()
                     .min_w_0()
                     .cursor_pointer()
+                    .wave_rounded(px(4.0))
                     // 浮层开着时把提示摘掉:gpui 的延时显示任务按元素**绝对边界**判
                     // 悬停、不认遮挡(div.rs `handle_tooltip_mouse_move` 上方的 TODO),
                     // 移上来就点的话提示会在浮层打开后才冒出来、盖在浮层上;元素这一帧
@@ -1226,6 +1232,7 @@ impl FileViewer {
                 .py(px(5.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
+                .wave_rounded(px(4.0))
                 .text_size(ui::font_px(13.0))
                 .when(active, |el| {
                     el.bg(ui::accent_subtle()).text_color(ui::accent())

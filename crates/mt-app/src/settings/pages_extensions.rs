@@ -17,6 +17,7 @@ use crate::extensions::{self, ComponentRow, JobState, Origin};
 use crate::i18n::{t, tr};
 use crate::menu;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::SettingsView;
 use super::widgets::{banner, page_root, section};
@@ -246,6 +247,7 @@ impl SettingsView {
             .text_color(ui::text_secondary())
             .cursor_pointer()
             .hover(|el| el.border_color(ui::accent()))
+            .wave_rounded(px(4.0))
             .child(measure)
             .child(helper_label(selected))
             .child(div().text_color(ui::text_muted()).child("▾"))

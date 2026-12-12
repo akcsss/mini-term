@@ -40,6 +40,7 @@ use crate::i18n::{t, tr};
 use crate::notify::ToastKind;
 use crate::toast;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::icons::{
     ICON_CHECK, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP,
@@ -1408,6 +1409,7 @@ fn icon_button(
         .when(!disabled, |el| {
             el.cursor_pointer()
                 .hover(move |s| s.bg(tokens.chip_bg).text_color(tokens.text_body))
+                .wave_rounded(px(6.0))
         })
         .child(icon(
             shapes,
@@ -1494,8 +1496,10 @@ fn option_button(
         })
         .when(disabled, |el| el.opacity(0.5))
         .when(!disabled, |el| {
-            el.cursor_pointer()
+            el.relative()
+                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child(mt_ui::wave::wave_layer("__mt_wave__", px(6.0), None))
         })
         .when(sending, |el| el.child(ui::spinner(px(14.0), fg)))
         .child(label)
@@ -1795,6 +1799,7 @@ fn render_approval_card(
                     .text_color(tokens.text_subtle)
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.chip_bg).text_color(tokens.text_body))
+                    .wave_rounded(px(6.0))
                     .child(t("agentSession", "promptDetails"))
                     .child(icon(
                         if details_open {
@@ -1848,6 +1853,7 @@ fn render_approval_card(
                 .when(!is_submitting, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+                        .wave_rounded(px(6.0))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.interaction_card.reason_input.update(cx, |inp, cx| {
                                 inp.set_value(String::new(), window, cx);
@@ -2223,6 +2229,7 @@ fn render_question_card(
                     })
                     .when(!is_submitting, |el| {
                         el.cursor_pointer()
+                            .wave_rounded(px(6.0))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.interaction_card.question_focus_row = Some(i);
                                 this.pick_question_option(i, PickVia::Pointer, window, cx);
@@ -2471,6 +2478,7 @@ fn render_question_card(
                     .when(!is_submitting, |el| {
                         el.cursor_pointer()
                             .hover(move |s| s.bg(tokens.chip_bg).text_color(tokens.text_strong))
+                            .wave_rounded(px(6.0))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.set_question_step(step - 1, window, cx);
                             }))
@@ -2533,6 +2541,7 @@ fn render_question_card(
                 .when(confirm_disabled, |el| el.opacity(0.5))
                 .when(!confirm_disabled, |el| {
                     el.cursor_pointer()
+                        .wave_tint(px(6.0), tokens.primary_fg)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm_question(false, window, cx);
                         }))
@@ -2703,8 +2712,11 @@ pub(super) fn render_interaction_record(
                                 .gap(px(2.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tokens.text_muted)
+                                .px(px(4.0))
+                                .rounded(px(4.0))
                                 .cursor_pointer()
                                 .hover(move |s| s.text_color(tokens.text_body))
+                                .wave_rounded(px(4.0))
                                 .child(if open {
                                     t("agentSession", "promptRecordShowLess")
                                 } else {
@@ -2934,6 +2946,7 @@ fn render_approval_record(
                     .mt(px(3.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
+                    .wave_rounded(px(4.0))
                     .tip(if open {
                         t("agentSession", "promptRecordShowLess")
                     } else {
@@ -3082,6 +3095,7 @@ fn ask_row(
         .when(toggles, |el| {
             let view = view.clone();
             el.cursor_pointer()
+                .wave_rounded(px(6.0))
                 .child(
                     div()
                         .flex_none()

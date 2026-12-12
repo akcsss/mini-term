@@ -682,30 +682,100 @@ pub enum Easing {
     /// 大面板下滑入场 = `cubic-bezier(0.2, 0.88, 0.28, 1.0)`:比 `EaseOutExpo` 起步更舒展
     /// (前两帧不再猛冲大半屏),中段流畅推进,尾段温柔稳稳刹停。
     SheetIn,
-    /// 大面板上滑退场 = `cubic-bezier(0.3, 0.08, 0.75, 0.25)`:零迟滞即刻抬升,随后平滑加速
-    /// 收出视口顶边,不发沉也不突兀。
+    /// 大面板上滑退场 = `cubic-bezier(0.3, 0.08, 0.75, 0.25)`:保留供兼容测试。
     SheetOut,
+    /// 强 UI 缓出 = `cubic-bezier(0.23, 1, 0.32, 1)`:起步零迟滞、中尾段丝滑收稳,
+    /// 进出场与折叠通用(告别 `ease-in` 发粘迟钝)。
+    EaseOutUi,
+    /// 抽屉 / 侧边栏经典物理曲线 = `cubic-bezier(0.32, 0.72, 0, 1)`:舒展推进、柔和刹停。
+    EaseDrawer,
+    /// 弹窗 / 浮层 / 抽屉收回退场曲线 = `cubic-bezier(0.28, 0.15, 0.75, 0.45)`:
+    /// 起步即刻响应(不似纯 ease-in 发粘),中后段顺滑加速收拢至终点,彻底消除
+    /// 强 ease-out 退场在末尾 40% 停滞导致「最后一小块卡住再突然消失」的观感。
+    EaseExit,
+    /// 从鼠标点 / 触发钮往外弹出的浮层专用二阶欠阻尼弹簧:
+    /// 阻尼比 ζ=0.655, ω=7.4, 初速 v0=1.05(配 400~440ms 等价 Apple response≈0.34~0.38s)→
+    /// 柔和起步、中段舒展并在 t≈0.54 到达圆润峰值过冲约 **+6.6%**(稳落 5%~10% 甜区),
+    /// 随后以自然钟形减速优雅回缩到 1.0。
+    SpringPop,
+    /// 滑块指示条 / 弹窗落位 / Toast / 折叠箭头用的柔和二阶弹簧:
+    /// 阻尼比 ζ=0.815, ω=8.2, 初速 v0=2.5(配 480ms 等价 Apple response≈0.37s)→
+    /// 即刻响应不迟滞、极克制气垫微过冲约 **+1.3%**,柔起柔停。
+    SpringGentle,
+    /// 开关圆球与清脆微交互用的紧致二阶弹簧:
+    /// 阻尼比 ζ=0.70, ω=8.0, 初速 v0=1.5 → 干脆回弹约 **+4.7%**,落位利落不突兀。
+    SpringSnappy,
 }
 
 impl Easing {
-    /// 这条曲线的四个控制点(`Linear` 没有,返回 `None`)。
+    /// 这条曲线的四个三次贝塞尔控制点(`Linear` 与物理弹簧返回 `None`)。
     pub const fn control_points(self) -> Option<(f32, f32, f32, f32)> {
         match self {
-            Easing::Linear => None,
+            Easing::Linear | Easing::SpringPop | Easing::SpringGentle | Easing::SpringSnappy => {
+                None
+            }
             Easing::EaseOut => Some((0.0, 0.0, 0.58, 1.0)),
             Easing::EaseOutExpo => Some((0.16, 1.0, 0.3, 1.0)),
             Easing::EaseOverlayOut => Some((0.4, 0.0, 0.9, 0.6)),
             Easing::SheetIn => Some((0.2, 0.88, 0.28, 1.0)),
             Easing::SheetOut => Some((0.3, 0.08, 0.75, 0.25)),
+            Easing::EaseOutUi => Some((0.23, 1.0, 0.32, 1.0)),
+            Easing::EaseDrawer => Some((0.32, 0.72, 0.0, 1.0)),
+            Easing::EaseExit => Some((0.28, 0.15, 0.75, 0.45)),
         }
+    }
+
+    /// 这条曲线是否允许在途超过 `1.0`(过冲回弹)。
+    pub const fn has_overshoot(self) -> bool {
+        matches!(
+            self,
+            Easing::SpringPop | Easing::SpringGentle | Easing::SpringSnappy
+        )
+    }
+}
+
+/// 归一化欠阻尼二阶弹簧响应(`0.0 → 1.0`,带正初速 `initial_velocity` 消除起步迟滞,
+/// 在途自然过冲后平滑回落到 `1.0`)。
+///
+/// 物理模型:`1 - e^(-ζωt) * (cos(ω_d t) + ((ζω - v0) / ω_d) * sin(ω_d t))`,
+/// 尾部 `t ∈ [0.86, 1.0]`(弹簧已自然回落至 ~1.006 以内)经 smoothstep 无痕收敛到精确 `1.0`。
+pub fn damped_spring(zeta: f32, omega: f32, initial_velocity: f32, t: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let z = zeta.clamp(0.1, 0.99);
+    let sqrt_term = (1.0 - z * z).sqrt();
+    let wd = omega * sqrt_term;
+    let decay = (-z * omega * t).exp();
+    let coeff = (z * omega - initial_velocity) / wd;
+    let raw = 1.0 - decay * ((wd * t).cos() + coeff * (wd * t).sin());
+    const SETTLE_START: f32 = 0.86;
+    if t <= SETTLE_START {
+        raw
+    } else {
+        let u = (t - SETTLE_START) / (1.0 - SETTLE_START);
+        let blend = u * u * (3.0 - 2.0 * u);
+        raw + (1.0 - raw) * blend
     }
 }
 
 /// 把 0..1 的线性进度映射成缓动后的进度。
+///
+/// 物理弹簧档位(`SpringPop` / `SpringGentle` / `SpringSnappy`)在 `0 < t < 1` 途中会
+/// 自然超过 `1.0` 再回缩到精确 `1.0`;单调贝塞尔与 `Linear` 始终落在 `0.0..=1.0`。
 pub fn ease(easing: Easing, t: f32) -> f32 {
-    match easing.control_points() {
-        None => t.clamp(0.0, 1.0),
-        Some((x1, y1, x2, y2)) => cubic_bezier_at(x1, y1, x2, y2, t),
+    match easing {
+        Easing::Linear => t.clamp(0.0, 1.0),
+        Easing::SpringPop => damped_spring(0.655, 7.4, 1.05, t),
+        Easing::SpringGentle => damped_spring(0.815, 8.2, 2.5, t),
+        Easing::SpringSnappy => damped_spring(0.70, 8.0, 1.5, t),
+        other => match other.control_points() {
+            None => t.clamp(0.0, 1.0),
+            Some((x1, y1, x2, y2)) => cubic_bezier_at(x1, y1, x2, y2, t),
+        },
     }
 }
 
@@ -822,42 +892,70 @@ impl TransitionSpec {
     /// 只在本模块定义一次)。总开关由宿主拧 gpui 那道闸兜住,这里不判。
     pub fn animation(&self) -> gpui::Animation {
         let anim = gpui::Animation::new(self.duration);
-        match self.easing.control_points() {
-            None => anim,
-            Some((x1, y1, x2, y2)) => anim.with_easing(move |t| cubic_bezier_at(x1, y1, x2, y2, t)),
+        match self.easing {
+            Easing::Linear => anim,
+            easing => anim.with_easing(move |t| ease(easing, t)),
         }
     }
 }
 
-/// `--motion-overlay-in` 0.24s(豁免)。
+/// 浮层 / 图片灯箱从点击点弹出入场(豁免):440ms + [`Easing::SpringPop`]
+/// (对齐 Apple response≈0.38s / Emil Spring 0.4~0.5s,舒展弹出超过约 6.6% 再优雅回缩)。
 pub const OVERLAY_IN: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(240), Easing::EaseOutExpo);
-/// `--motion-overlay-out` 0.14s(豁免)。
+    TransitionSpec::exempt(Duration::from_millis(440), Easing::SpringPop);
+/// 浮层退场(豁免):240ms + [`Easing::EaseExit`],顺滑收拢不拖尾不卡顿。
 pub const OVERLAY_OUT: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(140), Easing::EaseOverlayOut);
+    TransitionSpec::exempt(Duration::from_millis(240), Easing::EaseExit);
+/// 右侧悬浮抽屉 / 提交详情栏 / Diff 吸附栏进场(豁免):400ms + [`Easing::EaseDrawer`],
+/// 对齐 Skill 抽屉区间(350~500ms),单调舒展滑出并柔和刹停。
+pub const DRAWER_IN: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(400), Easing::EaseDrawer);
+/// 右侧悬浮抽屉 / 提交详情栏 / Diff 吸附栏退场(豁免):260ms + [`Easing::EaseExit`]。
+pub const DRAWER_OUT: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(260), Easing::EaseExit);
+/// 弹窗背景毛玻璃快照淡入(豁免):380ms + [`Easing::EaseOutUi`],与大弹窗进场同频舒展淡入。
+pub const FROST_IN: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(380), Easing::EaseOutUi);
 /// 页面中部的弹窗(用量统计 / 设置 / SSH / 移动端,以及确认框、输入框、搜索、Git 各对话框
-/// 等全部弹窗)从窗口顶边整块滑落入场(豁免)。
-/// 长程位移(大面板 700~1000px)配 320ms + [`Easing::SheetIn`],既清晰可见下落轨迹又稳稳刹停。
+/// 等全部弹窗)从窗口顶边整块滑落入场(豁免):
+/// 460ms + [`Easing::EaseDrawer`](对齐 Skill Vaul/iOS Sheet 经典曲线 `cubic-bezier(0.32, 0.72, 0, 1)`),
+/// 柔起顺推、超长阻尼丝滑刹停,不猛砸不反弹。
 pub const SHEET_IN: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(320), Easing::SheetIn);
-/// 页面中部的弹窗向上收回视口顶边退场(豁免):240ms + [`Easing::SheetOut`],即刻起步、顺滑加速收走。
+    TransitionSpec::exempt(Duration::from_millis(460), Easing::EaseDrawer);
+/// 页面中部的弹窗向上收回视口顶边退场(豁免):280ms + [`Easing::EaseExit`],起手即抬升并流畅加速
+/// 完全收出视口顶边之上,不在顶边残留卡顿。
 pub const SHEET_OUT: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(240), Easing::SheetOut);
-/// `--motion-menu-in` 0.16s(豁免)。
+    TransitionSpec::exempt(Duration::from_millis(280), Easing::EaseExit);
+/// 右键菜单 / 日期选择器 / 输入框浮层从鼠标点或触发钮弹出(豁免):
+/// 400ms + [`Easing::SpringPop`](对齐 Apple response≈0.34s,舒展弹出超过约 6.6% 再优雅回缩)。
 pub const MENU_IN: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(160), Easing::EaseOutExpo);
-/// `--motion-terminal-swap` 0.2s(豁免)。
+    TransitionSpec::exempt(Duration::from_millis(400), Easing::SpringPop);
+/// 标题栏下拉 / 命令库 / 任务标记 / 查找条 / SSH 浮层 / 悬停预览卡等锚点浮层打开(豁免):
+/// 420ms + [`Easing::SpringPop`](对齐 Apple response≈0.36s,从触发点饱满弹出超过约 6.6% 再回缩)。
+pub const POPOVER_IN: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(420), Easing::SpringPop);
+/// 锚点浮层收起(豁免):240ms + [`Easing::EaseExit`],顺滑收拢回触发点无末尾停滞。
+pub const POPOVER_OUT: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(240), Easing::EaseExit);
+/// 悬停提示气泡(Tooltip / 边条标签)弹出(豁免):
+/// 340ms + [`Easing::SpringPop`](轻盈从容弹出超过约 6.6% 再柔和回缩)。
+pub const TOOLTIP_IN: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(340), Easing::SpringPop);
+/// 悬停提示气泡 / 边条标签收回退场(豁免):190ms + [`Easing::EaseExit`],顺滑缩回并淡出不硬切。
+pub const TOOLTIP_OUT: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(190), Easing::EaseExit);
+/// 叶内切 tab 整幅推进(豁免):190ms + [`Easing::EaseOutUi`]。
 pub const TERMINAL_SWAP: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(200), Easing::EaseOutExpo);
-/// `--motion-tab-indicator` 0.22s(豁免)。
+    TransitionSpec::exempt(Duration::from_millis(190), Easing::EaseOutUi);
+/// 选中滑块指示条(豁免):260ms + [`Easing::SpringGentle`],滑行到位带极柔微弹。
 pub const TAB_INDICATOR: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(220), Easing::EaseOutExpo);
-/// `--motion-pane-enter` 0.26s(豁免)。新分出来的格子淡入 + 放大到位。
+    TransitionSpec::exempt(Duration::from_millis(260), Easing::SpringGentle);
+/// 新分出来的格子丝滑落位(豁免):260ms + [`Easing::EaseDrawer`](不越界不撞邻格)。
 pub const PANE_ENTER: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(260), Easing::EaseOutExpo);
-/// `--motion-section-toggle` 0.22s(豁免)。
+    TransitionSpec::exempt(Duration::from_millis(260), Easing::EaseDrawer);
+/// 折叠展开(豁免):200ms + [`Easing::EaseOutUi`],干脆无滞后。
 pub const SECTION_TOGGLE: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(220), Easing::EaseOutExpo);
+    TransitionSpec::exempt(Duration::from_millis(200), Easing::EaseOutUi);
 /// `.usage-fade-in` 0.35s ease-out(**豁免**,`styles.css:471-473`)。
 pub const USAGE_FADE_IN: TransitionSpec =
     TransitionSpec::exempt(Duration::from_millis(350), Easing::EaseOut);
@@ -865,46 +963,49 @@ pub const USAGE_FADE_IN: TransitionSpec =
 /// (**豁免**,`styles.css:475-477`)。
 pub const RANK_BAR: TransitionSpec =
     TransitionSpec::exempt(Duration::from_millis(500), Easing::EaseOut);
-/// `.toast-card` 的 `toastSlideIn 0.25s ease-out`。原版**没有**豁免它(reduce 下由
-/// 通配规则压成瞬时),**2026-09-19 用户拍板改为豁免**:toast 是从屏幕外滑进来的
-/// 方向性位移,压成瞬时就是「右下角凭空冒出一块」,与豁免面的口径(转场照播、
-/// 闪烁全停)同类,而且它 250ms 播完即止、不常驻。
+/// `.toast-card` 进场(豁免):400ms + [`Easing::SpringGentle`](对齐 Skill Sonner 400ms)。
 pub const TOAST_SLIDE_IN: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(250), Easing::EaseOut);
-/// `.done-tag` 的 `tagFadeIn 0.3s ease-out`(`styles.css:522`)。原版**没有**豁免它
-/// (reduce 下由通配规则压成瞬时),**2026-11-21 用户拍板改为豁免**:用户机器上系统动画
-/// 是关的,过闸的结果是这一条从来没播过;它现在是药丸横向展开的方向性形变(不再淡入),
-/// 300ms 播完即止,与 toast 同一条理由。
+    TransitionSpec::exempt(Duration::from_millis(400), Easing::SpringGentle);
+/// `.done-tag` 的 `tagFadeIn 0.3s ease-out`(`styles.css:522`,豁免)。
 pub const TAG_FADE_IN: TransitionSpec =
     TransitionSpec::exempt(Duration::from_millis(300), Easing::EaseOut);
 
-// ── 2026-11-21 动画打磨一批补的规格(全部豁免 reduce,全部服从总开关) ──
+// ── 动画打磨规格(全部豁免 reduce,全部服从总开关) ──
 //
-// 此前这些时长散落在 `main.rs` / `terminal_area.rs` / `toast.rs` 的硬编码毫秒与
-// 手写 `cubic_bezier` 里,改口径必漏。新加动画一律从这里取,别再写毫秒字面量。
+// 新加动画一律从这里取,别再写毫秒字面量。
 
 /// 终端区整块换场:切面板(上下推)/ 最大化开合 / 关分屏后邻居扩到位。
 pub const AREA_SWAP: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(240), Easing::EaseOutExpo);
+    TransitionSpec::exempt(Duration::from_millis(220), Easing::EaseDrawer);
 /// 非终端内容的整幅换场:抽屉换面板、设置页切页、会话面板下钻、文件页「预览 / 源码」、
-/// 日期翻月。与 [`TERMINAL_SWAP`] 同档,单列一条是为了两边能各自调。
+/// 日期翻月。
 pub const PANEL_SWAP: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(200), Easing::EaseOutExpo);
-/// 左侧中栏(项目列表 + 文件树)推拉开合(豁免):220ms + [`Easing::SheetIn`]。
-/// 相比 `EaseOutExpo` 起步更舒展、尾段不长时间发呆,流内同步推开/收回右侧工作区时不顿挫。
+    TransitionSpec::exempt(Duration::from_millis(190), Easing::EaseOutUi);
+/// 左侧中栏(项目列表 + 文件树)推拉开合(豁免):220ms + [`Easing::EaseDrawer`]。
 pub const SIDEBAR_TOGGLE: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(220), Easing::SheetIn);
+    TransitionSpec::exempt(Duration::from_millis(220), Easing::EaseDrawer);
 /// 列表里的条目被挤动后补位(FLIP:tab chip 新建 / 关闭 / 拖拽落位,toast 叠放重排)。
 pub const LIST_REFLOW: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(200), Easing::EaseOutExpo);
-/// 开关滑块左右走位 + 底色过渡。
+    TransitionSpec::exempt(Duration::from_millis(220), Easing::EaseOutUi);
+/// 开关滑块左右走位 + 底色过渡(清脆微弹落位)。
 pub const TOGGLE_KNOB: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(160), Easing::EaseOutExpo);
-/// 折叠箭头旋转(与 [`SECTION_TOGGLE`] 同时长,箭头要与区块同步到位)。
-pub const CHEVRON_ROTATE: TransitionSpec = SECTION_TOGGLE;
-/// toast 退场:向右滑出屏外。比进场短,与 [`OVERLAY_OUT`] 同一条缓动。
+    TransitionSpec::exempt(Duration::from_millis(220), Easing::SpringSnappy);
+/// 折叠箭头旋转(轻盈微弹到位)。
+pub const CHEVRON_ROTATE: TransitionSpec =
+    TransitionSpec::exempt(Duration::from_millis(230), Easing::SpringGentle);
+/// toast 退场:向右顺滑加速滑出屏外,不拖尾不卡顿。
 pub const TOAST_SLIDE_OUT: TransitionSpec =
-    TransitionSpec::exempt(Duration::from_millis(180), Easing::EaseOverlayOut);
+    TransitionSpec::exempt(Duration::from_millis(240), Easing::EaseExit);
+
+/// 可点击控件的点击水波纹时长(对齐 Material Ripple 500~550ms 流体节奏,按下瞬间 0ms 起波,
+/// 双层涟漪从容荡开并柔滑消散)。
+pub const WAVE_CLICK_DURATION: Duration = Duration::from_millis(520);
+/// 鼠标移入控件的选中波动扩散时长(从光标落点舒展荡开、清晰可见水波感又不显粘滞)。
+pub const WAVE_HOVER_DURATION: Duration = Duration::from_millis(460);
+/// 鼠标移入悬停底色平滑渐入时长(与移入波纹同频柔和点亮)。
+pub const WAVE_HOVER_IN_DURATION: Duration = Duration::from_millis(220);
+/// 鼠标移出悬停底色柔和淡出时长(快速划过列表留下柔滑尾韵)。
+pub const WAVE_HOVER_OUT_DURATION: Duration = Duration::from_millis(240);
 
 // ─── 关键帧的 gpui 近似 ──────────────────────────────────────
 
@@ -1070,6 +1171,11 @@ impl ValueTween {
 
     pub fn target(&self) -> f32 {
         self.to
+    }
+
+    /// 起止同值的静止补间(首次 `settled` 建出来、从未变化目标)。
+    pub fn is_constant(&self) -> bool {
+        (self.to - self.from).abs() <= f32::EPSILON
     }
 }
 
@@ -1451,6 +1557,9 @@ mod tests {
             Easing::EaseOverlayOut,
             Easing::SheetIn,
             Easing::SheetOut,
+            Easing::EaseOutUi,
+            Easing::EaseDrawer,
+            Easing::EaseExit,
         ] {
             assert!(ease(easing, 0.0).abs() < 1e-4, "{easing:?} 起点应为 0");
             assert!((ease(easing, 1.0) - 1.0).abs() < 1e-4, "{easing:?} 终点应为 1");
@@ -1505,24 +1614,100 @@ mod tests {
     }
 
     #[test]
-    fn 原版动效常量逐条对齐样式表() {
-        // 时长照抄 styles.css:67-78 与各自的规则行
-        assert_eq!(OVERLAY_IN.duration, Duration::from_millis(240));
-        assert_eq!(OVERLAY_OUT.duration, Duration::from_millis(140));
-        assert_eq!(MENU_IN.duration, Duration::from_millis(160));
-        assert_eq!(TERMINAL_SWAP.duration, Duration::from_millis(200));
-        assert_eq!(TAB_INDICATOR.duration, Duration::from_millis(220));
+    fn 弹簧缓动端点精确且过冲落在目标区间() {
+        let peak_of = |easing: Easing| -> f32 {
+            (0..=400)
+                .map(|i| ease(easing, i as f32 / 400.0))
+                .fold(0.0_f32, f32::max)
+        };
+        for easing in [Easing::SpringPop, Easing::SpringGentle, Easing::SpringSnappy] {
+            assert!(easing.has_overshoot());
+            assert_eq!(ease(easing, 0.0), 0.0, "{easing:?} 起点必须严格为 0");
+            assert_eq!(ease(easing, 1.0), 1.0, "{easing:?} 终点必须严格为 1");
+            assert_eq!(ease(easing, -1.0), 0.0);
+            assert_eq!(ease(easing, 2.0), 1.0);
+        }
+        // SpringPop: 弹出超过 5%~10% 再回缩,且首帧不猛炸(t=0.06 时不超过 0.16)
+        let pop_peak = peak_of(Easing::SpringPop);
+        assert!(
+            (1.05..=1.10).contains(&pop_peak),
+            "SpringPop 峰值过冲应在 5%~10% 之间,实际: {pop_peak}"
+        );
+        let early = ease(Easing::SpringPop, 0.06);
+        assert!(
+            early > 0.04 && early < 0.18,
+            "SpringPop 首帧应柔和起步不突兀,实际 t=0.06 -> {early}"
+        );
+        // SpringGentle: 柔和气垫微弹 (1%~3%)
+        let gentle_peak = peak_of(Easing::SpringGentle);
+        assert!(
+            (1.01..=1.03).contains(&gentle_peak),
+            "SpringGentle 峰值过冲应在 1%~3% 之间,实际: {gentle_peak}"
+        );
+        // SpringSnappy: 清脆回弹 (4%~7%)
+        let snappy_peak = peak_of(Easing::SpringSnappy);
+        assert!(
+            (1.04..=1.07).contains(&snappy_peak),
+            "SpringSnappy 峰值过冲应在 4%~7% 之间,实际: {snappy_peak}"
+        );
+    }
+
+    #[test]
+    fn 动效常量规格与豁免口径() {
+        assert_eq!(OVERLAY_IN.duration, Duration::from_millis(440));
+        assert_eq!(OVERLAY_OUT.duration, Duration::from_millis(240));
+        assert_eq!(DRAWER_IN.duration, Duration::from_millis(400));
+        assert_eq!(DRAWER_OUT.duration, Duration::from_millis(260));
+        assert_eq!(FROST_IN.duration, Duration::from_millis(380));
+        assert_eq!(SHEET_IN.duration, Duration::from_millis(460));
+        assert_eq!(SHEET_IN.easing, Easing::EaseDrawer);
+        assert_eq!(SHEET_OUT.duration, Duration::from_millis(280));
+        assert_eq!(MENU_IN.duration, Duration::from_millis(400));
+        assert_eq!(POPOVER_IN.duration, Duration::from_millis(420));
+        assert_eq!(POPOVER_OUT.duration, Duration::from_millis(240));
+        assert_eq!(TOOLTIP_IN.duration, Duration::from_millis(340));
+        assert_eq!(TOOLTIP_OUT.duration, Duration::from_millis(190));
+        assert_eq!(TERMINAL_SWAP.duration, Duration::from_millis(190));
+        assert_eq!(TAB_INDICATOR.duration, Duration::from_millis(260));
         assert_eq!(PANE_ENTER.duration, Duration::from_millis(260));
-        assert_eq!(SECTION_TOGGLE.duration, Duration::from_millis(220));
+        assert_eq!(SECTION_TOGGLE.duration, Duration::from_millis(200));
         assert_eq!(USAGE_FADE_IN.duration, Duration::from_millis(350));
         assert_eq!(RANK_BAR.duration, Duration::from_millis(500));
-        assert_eq!(TOAST_SLIDE_IN.duration, Duration::from_millis(250));
-        // 豁免面:reduce 段里被点名的那些不受闸影响;toast 原版不在名单里,
-        // 2026-09-19 用户拍板加入(方向性位移不该压成瞬时)
+        assert_eq!(TOAST_SLIDE_IN.duration, Duration::from_millis(400));
+        assert_eq!(TAG_FADE_IN.duration, Duration::from_millis(300));
+        for pop in [OVERLAY_IN, MENU_IN, POPOVER_IN, TOOLTIP_IN] {
+            assert_eq!(pop.easing, Easing::SpringPop, "{pop:?} 应走 SpringPop 过冲曲线");
+        }
+        // 退场曲线不得在末尾拖滞卡顿:t=0.80 时仍有 >=25% 路程干脆收拢
+        assert!(
+            ease(Easing::EaseExit, 0.80) < 0.75,
+            "EaseExit 后段应保持收拢速度,避免末尾卡顿"
+        );
+        for exit in [
+            OVERLAY_OUT,
+            POPOVER_OUT,
+            SHEET_OUT,
+            DRAWER_OUT,
+            TOOLTIP_OUT,
+            TOAST_SLIDE_OUT,
+        ] {
+            assert_eq!(exit.easing, Easing::EaseExit, "{exit:?} 应走 EaseExit 退场曲线");
+        }
+        assert!(!DRAWER_IN.easing.has_overshoot());
+        assert!(!FROST_IN.easing.has_overshoot());
         for exempt in [
             OVERLAY_IN,
             OVERLAY_OUT,
+            DRAWER_IN,
+            DRAWER_OUT,
+            FROST_IN,
+            SHEET_IN,
+            SHEET_OUT,
             MENU_IN,
+            POPOVER_IN,
+            POPOVER_OUT,
+            TOOLTIP_IN,
+            TOOLTIP_OUT,
             TERMINAL_SWAP,
             TAB_INDICATOR,
             PANE_ENTER,
@@ -1530,19 +1715,16 @@ mod tests {
             USAGE_FADE_IN,
             RANK_BAR,
             TOAST_SLIDE_IN,
-            // 11-21 打磨批补的规格:转场类,一律豁免
             AREA_SWAP,
             PANEL_SWAP,
             LIST_REFLOW,
             TOGGLE_KNOB,
             CHEVRON_ROTATE,
             TOAST_SLIDE_OUT,
-            // 原版不在名单里,2026-11-21 用户拍板加入(此前过闸,用户机器上从来没播过)
             TAG_FADE_IN,
         ] {
             assert!(!exempt.respects_reduce, "{exempt:?} 应属豁免面");
         }
-        assert_eq!(TAG_FADE_IN.duration, Duration::from_millis(300));
     }
 
     /// `menuPopIn`:淡入 + 从上方 6px 落位,终点严丝合缝(残留位移会让菜单

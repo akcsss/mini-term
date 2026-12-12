@@ -55,6 +55,7 @@ use crate::ssh_panel::{
 };
 use crate::store::{AppStore, SshAssocOutcome};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 侧栏宽度(与「SSH 连接」面板同,原版 `w-44`)。
 const SIDEBAR_W: f32 = 176.0;
@@ -543,8 +544,11 @@ fn render_list(state: &Entity<SshAssocPanel>, frame: &Frame) -> AnyElement {
                     .child(
                         div()
                             .id("ssh-assoc-select-all")
+                            .px(px(4.0))
+                            .rounded(px(3.0))
                             .cursor_pointer()
                             .hover(|el| el.text_color(ui::accent()))
+                            .wave_rounded(px(3.0))
                             .child(t("sshAssoc", "selectAll"))
                             .on_click(set_many(state, visible_ids.clone(), Vec::new(), true)),
                     )
@@ -552,8 +556,11 @@ fn render_list(state: &Entity<SshAssocPanel>, frame: &Frame) -> AnyElement {
                     .child(
                         div()
                             .id("ssh-assoc-select-none")
+                            .px(px(4.0))
+                            .rounded(px(3.0))
                             .cursor_pointer()
                             .hover(|el| el.text_color(ui::accent()))
+                            .wave_rounded(px(3.0))
                             .child(t("sshAssoc", "selectNone"))
                             .on_click(set_many(state, visible_ids, visible_groups, false)),
                     ),
@@ -599,7 +606,7 @@ fn render_list(state: &Entity<SshAssocPanel>, frame: &Frame) -> AnyElement {
                 ""
             };
             conn_card(SharedString::from(format!("ssh-assoc-row-{id}")), false)
-                .when(!covered, |el| el.cursor_pointer())
+                .when(!covered, |el| el.cursor_pointer().wave_rounded(px(6.0)))
                 // 被整组罩住:勾是组给的,单条点不动 —— 变淡告诉用户「这条不归你单独管」
                 .when(covered, |el| el.opacity(0.6))
                 .child(

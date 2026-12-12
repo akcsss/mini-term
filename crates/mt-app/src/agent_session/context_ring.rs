@@ -20,6 +20,7 @@ use mt_app_core::agent_session::{
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::theme::{ChatTokens, ChatTypography};
@@ -69,6 +70,7 @@ pub(super) fn render_context_ring_button(
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                 this.on_context_ring_hover(*hovered, cx);
             }))

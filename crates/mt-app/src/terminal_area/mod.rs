@@ -43,6 +43,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use mt_ui::icons::{AiVendor, BrandIcon, Geom, Ink, Shape, ShellIcon, ShellKind, VectorIcon};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::branch_family;
 use crate::command_library::{self, CommandPopover, PopoverEvent};

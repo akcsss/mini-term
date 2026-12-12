@@ -12,6 +12,7 @@ use gpui::{
 };
 use mt_app_core::agent_session::{AgentThreadState, SuggestionGate, visible_prompt_suggestion};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::i18n::t;
 
@@ -94,6 +95,7 @@ pub(super) fn render_prompt_suggestion_badge(
         .opacity(0.8)
         .cursor_pointer()
         .hover(|s| s.opacity(1.0))
+        .wave_rounded(px(4.0))
         .tip(t("agentSession", "promptSuggestionAccept"))
         .child("Tab")
         .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {

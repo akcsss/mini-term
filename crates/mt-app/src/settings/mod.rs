@@ -92,6 +92,7 @@ use crate::prompt::{kind, open_guarded_with_dismiss};
 use crate::segment_slider::IndicatorSlider;
 use crate::store::{AppStore, MAX_SCROLLBACK, resolve_scrollback};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 use crate::update_check::ReleaseInfo;
 
 mod pages_ai;
@@ -603,6 +604,7 @@ fn render_dialog_header() -> impl IntoElement {
                 .text_color(ui::text_muted())
                 .cursor_pointer()
                 .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+                .wave_rounded(px(4.0))
                 .child("✕")
                 // 程序化关闭必须走 `close_guarded`:`window.close_dialog` 不触发
                 // `Dialog::on_close`,覆盖物栈里的登记摘不掉就再也开不出设置面板
@@ -1419,6 +1421,7 @@ impl SettingsView {
                         .py(px(8.0))
                         .rounded(px(4.0))
                         .cursor_pointer()
+                        .wave_rounded(px(4.0))
                         .text_size(ui::font_px(13.0))
                         .when(active, |el| {
                             el.text_color(ui::accent())

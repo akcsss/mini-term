@@ -69,6 +69,7 @@ use crate::i18n::{t, tr};
 use crate::popover_reveal::{Chrome, RevealState, ShadowMode, reveal_frame};
 use crate::tab_expansion::{TAB_WIDTH, TabExpansion};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 actions!(
     mini_term,
@@ -1105,6 +1106,7 @@ impl FileViewer {
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .hover(|el| el.bg(ui::bg_elevated()))
+                .wave_rounded(px(4.0))
                 .tip(tip)
                 .child(VectorIcon::new(icon, px(14.0)).ink(ui::text_secondary()))
         };

@@ -22,10 +22,9 @@
 //! - **遮罩**压暗渐变进出(半透明黑底,不是内容闪现);
 //! - **面板**一律从窗口顶边整块向下滑落([`crate::overlay_motion::slide_down_box`]),与
 //!   用量统计(自绘模态,见 [`shell_frame`])同一套:按最终尺寸排好,整块从视口顶边之上
-//!   滑到位,`SHEET_IN`;收起反向收回视口顶边 `SHEET_OUT`,播完才卸。面板内容全程不透明、
-//!   不裁切。用户定稿(2026-12):页面中部的所有弹窗 —— 确认框 / 输入框 / 搜索 / 切换器 /
-//!   Git 各对话框 …… 不分大小 —— 都与设置 / SSH / 移动端 / 用量统计这几个大面板同一个
-//!   弹出效果,不再按种类分流;
+//!   丝滑滑落到位,`SHEET_IN`(460ms `EaseDrawer`,对齐 Skill Sheet 阻尼曲线);收起反向加速
+//!   收回视口顶边 `SHEET_OUT`(280ms `EaseExit`,不在顶边留边卡顿),播完才卸。面板内容
+//!   全程不透明、不裁切;
 //! - 叠开的第二层同样播,关上层不影响下层;半路关掉从当前进度掉头;
 //! - 「启用动画」总开关关掉时直接开 / 直接关([`Presence`] 自带)。
 //!
@@ -66,7 +65,7 @@ use gpui_base::{ElementExt as _, FocusTrapElement as _, TextSelection, TextSelec
 use gpui_component::dialog::{Cancel, Confirm, DialogTitle};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, StyledExt as _, TITLE_BAR_HEIGHT, v_flex, window_paddings};
-use mt_ui::motion::{OVERLAY_IN, OVERLAY_OUT, SHEET_IN, SHEET_OUT, animations_enabled};
+use mt_ui::motion::{FROST_IN, OVERLAY_OUT, SHEET_IN, SHEET_OUT, animations_enabled};
 
 use crate::overlay_motion::{Presence, chrome_style, slide_down_box};
 
@@ -605,16 +604,16 @@ pub fn frost_alpha(target: bool, has_image: bool, window: &mut Window, cx: &mut 
     // 根视图每帧都调:状态一位不用变时只读,不碰可写的全局(见 [`with_host`])
     let current = read_host(window, cx, |host| host.frost).flatten();
     if let Some(presence) = frost_unchanged(current, target, has_image, now) {
-        return presence.drive(window);
+        return presence.drive(window).clamp(0.0, 1.0);
     }
     let presence = with_host(window, cx, |host| {
         let frost = host
             .frost
-            .get_or_insert_with(|| Presence::hidden(OVERLAY_IN, OVERLAY_OUT));
+            .get_or_insert_with(|| Presence::hidden(FROST_IN, OVERLAY_OUT));
         step_frost(frost, target, has_image, now, animations_enabled());
         *frost
     });
-    presence.drive(window)
+    presence.drive(window).clamp(0.0, 1.0)
 }
 
 /// [`step_frost`] 这一步会不会是空操作:是就交回原样的在场度(没记录过 = 收起)。
@@ -627,7 +626,7 @@ fn frost_unchanged(
     has_image: bool,
     now: Instant,
 ) -> Option<Presence> {
-    let frost = current.unwrap_or_else(|| Presence::hidden(OVERLAY_IN, OVERLAY_OUT));
+    let frost = current.unwrap_or_else(|| Presence::hidden(FROST_IN, OVERLAY_OUT));
     let unchanged = if !target || !has_image {
         !frost.target_open() && !frost.mounted_at(now)
     } else {
@@ -640,7 +639,7 @@ fn frost_unchanged(
 /// 该有且有图、还没在往上走 → 从零淡入。
 fn step_frost(frost: &mut Presence, target: bool, has_image: bool, now: Instant, animate: bool) {
     if !target || !has_image {
-        *frost = Presence::hidden(OVERLAY_IN, OVERLAY_OUT);
+        *frost = Presence::hidden(FROST_IN, OVERLAY_OUT);
     } else if !frost.target_open() {
         frost.retarget(1.0, now, animate);
     }
@@ -1514,7 +1513,7 @@ mod tests {
     #[test]
     fn 毛玻璃进场淡入退场当场撤() {
         let t0 = Instant::now();
-        let mut frost = Presence::hidden(OVERLAY_IN, OVERLAY_OUT);
+        let mut frost = Presence::hidden(FROST_IN, OVERLAY_OUT);
         step_frost(&mut frost, true, false, t0, true);
         assert!(!frost.target_open(), "快照还没到:不显示");
         step_frost(&mut frost, true, true, t0, true);
@@ -1522,11 +1521,11 @@ mod tests {
             frost.running_at(t0) && frost.value_at(t0) == 0.0,
             "到货从零淡入"
         );
-        let mid = t0 + OVERLAY_IN.duration / 3;
+        let mid = t0 + FROST_IN.duration / 3;
         let before = frost.value_at(mid);
         step_frost(&mut frost, true, true, mid, true);
         assert_eq!(frost.value_at(mid), before, "淡入途中不重播");
-        let t1 = t0 + OVERLAY_IN.duration;
+        let t1 = t0 + FROST_IN.duration;
         assert_eq!(frost.value_at(t1), 1.0);
 
         step_frost(&mut frost, false, true, t1, true);
@@ -1538,7 +1537,7 @@ mod tests {
             "又开:从零淡入"
         );
 
-        let mut instant = Presence::hidden(OVERLAY_IN, OVERLAY_OUT);
+        let mut instant = Presence::hidden(FROST_IN, OVERLAY_OUT);
         step_frost(&mut instant, true, true, t0, false);
         assert_eq!(instant.value_at(t0), 1.0, "总开关关掉直接到位");
     }
@@ -1548,22 +1547,22 @@ mod tests {
     #[test]
     fn 毛玻璃只读预判与状态机一致() {
         let t0 = Instant::now();
-        let mut opening = Presence::hidden(OVERLAY_IN, OVERLAY_OUT);
+        let mut opening = Presence::hidden(FROST_IN, OVERLAY_OUT);
         opening.retarget(1.0, t0, true);
-        let mut open = Presence::hidden(OVERLAY_IN, OVERLAY_OUT);
+        let mut open = Presence::hidden(FROST_IN, OVERLAY_OUT);
         open.retarget(1.0, t0, false);
         let mut closing = open;
         closing.retarget(0.0, t0, true);
         let states = [
             None,
-            Some(Presence::hidden(OVERLAY_IN, OVERLAY_OUT)),
+            Some(Presence::hidden(FROST_IN, OVERLAY_OUT)),
             Some(opening),
             Some(open),
             Some(closing),
         ];
         let at = [
             t0,
-            t0 + OVERLAY_IN.duration / 2,
+            t0 + FROST_IN.duration / 2,
             t0 + OVERLAY_OUT.duration * 2,
         ];
         let looks = |p: &Presence, now| (p.target_open(), p.value_at(now), p.running_at(now));
@@ -1573,7 +1572,7 @@ mod tests {
                     [(false, false), (false, true), (true, false), (true, true)]
                 {
                     let mut stepped =
-                        current.unwrap_or_else(|| Presence::hidden(OVERLAY_IN, OVERLAY_OUT));
+                        current.unwrap_or_else(|| Presence::hidden(FROST_IN, OVERLAY_OUT));
                     step_frost(&mut stepped, target, has_image, now, true);
                     match frost_unchanged(current, target, has_image, now) {
                         Some(kept) => assert_eq!(
@@ -1680,6 +1679,7 @@ mod tests {
     #[gpui::test]
     fn 全部弹窗都走顶边滑落规格(cx: &mut TestAppContext) {
         use crate::overlay::kind as k;
+        use mt_ui::motion::OVERLAY_IN;
         assert!(
             OVERLAY_IN.duration < SHEET_IN.duration,
             "下面靠这个区分两套规格"

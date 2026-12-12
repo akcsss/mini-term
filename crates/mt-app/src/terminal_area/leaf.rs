@@ -453,6 +453,7 @@ impl TerminalArea {
             .text_size(ui::font_px(12.0))
             .cursor_pointer()
             .hover(|el| el.bg(ui::bg_overlay()))
+            .wave_rounded(px(0.0))
             // 条上任意空白处点一下 = 这一组接管铺满(不必瞄准 tab)
             .on_click(cx.listener({
                 let (pid, anchor) = (pid.clone(), active_id.clone());
@@ -498,6 +499,7 @@ impl TerminalArea {
                     .gap(px(6.0))
                     .px(px(10.0))
                     .flex_none()
+                    .wave_rounded(px(4.0))
                     .when_some(focus, |el, focus| el.track_focus(&focus).tab_index(0))
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {

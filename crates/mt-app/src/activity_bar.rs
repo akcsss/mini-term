@@ -21,7 +21,7 @@
 //! 「跳到已完成」。(Git 那颗由 V 批补上,与右抽屉的 sessions⇄git 段控件同一个开关;
 //! 移动端那颗由 U 批补上,位置照原版排在「设置」之前。)
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -30,7 +30,10 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use mt_ui::icons::{Geom, Ink, Shape, StatusDot, StatusKind, VectorIcon};
+use mt_ui::motion::{TOOLTIP_IN, TOOLTIP_OUT};
+use mt_ui::wave::WaveExt as _;
 
+use crate::overlay_motion::{Presence, RevealOrigin, chrome_style, reveal_box};
 use crate::tree::StatusLight;
 use crate::ui;
 
@@ -74,6 +77,11 @@ pub struct HoverSession {
     visible: Option<&'static str>,
     warmed: bool,
     generation: u64,
+    /// 当前可见标签的在场度(首次停满 500ms 走 `TOOLTIP_IN` 弹簧弹出;热身切换直达 `1.0`)。
+    presence: Option<Presence>,
+    /// 正在柔和退场的上一条标签(`TOOLTIP_OUT` 190ms 收回按钮右缘并淡出,播完自动静止卸载)。
+    /// 热身后切到另一颗相邻按钮时会立即清掉旧退场,绝不同时出现两条标签打架。
+    closing: Option<(&'static str, Presence)>,
 }
 
 impl HoverSession {
@@ -83,26 +91,57 @@ impl HoverSession {
             return HoverEnter::Unchanged;
         }
 
+        let now = Instant::now();
         self.generation = self.generation.wrapping_add(1);
         self.hovered = Some(key);
         if self.warmed {
             self.visible = Some(key);
+            // 若在退场途中立刻移回同一颗按钮,从当前进度丝滑接回不闪烁;
+            // 移到相邻另一颗按钮则清掉旧退场并即时切换到位(Emil 热身切换口径)。
+            let mut next = match self.closing.take() {
+                Some((prev_key, mut p)) if prev_key == key && p.mounted_at(now) => {
+                    p.show(now);
+                    p
+                }
+                _ => {
+                    let mut p = Presence::hidden(TOOLTIP_IN, TOOLTIP_OUT);
+                    p.retarget(1.0, now, false);
+                    p
+                }
+            };
+            if !next.target_open() {
+                next.retarget(1.0, now, false);
+            }
+            self.presence = Some(next);
             HoverEnter::ShowNow
         } else {
             self.visible = None;
+            self.presence = None;
             HoverEnter::Delay(self.generation)
         }
     }
 
     /// 离开一颗按钮。只有离开的仍是当前目标才清理 —— 相邻按钮的 enter/leave
     /// 到达顺序不保证,旧按钮的迟到 leave 不能抹掉新按钮。
+    /// 若当前正显示着标签,将其转入柔和退场(`TOOLTIP_OUT`),不再硬切消失。
     pub fn leave(&mut self, key: &'static str) -> bool {
         if self.hovered != Some(key) {
             return false;
         }
+        let now = Instant::now();
         self.generation = self.generation.wrapping_add(1);
         self.hovered = None;
-        self.visible = None;
+        if let Some(shown_key) = self.visible.take()
+            && let Some(mut p) = self.presence.take()
+        {
+            p.hide(now);
+            if p.mounted_at(now) {
+                self.closing = Some((shown_key, p));
+            }
+        } else {
+            self.visible = None;
+            self.presence = None;
+        }
         true
     }
 
@@ -111,24 +150,75 @@ impl HoverSession {
         if self.warmed || self.generation != generation || self.hovered != Some(key) {
             return false;
         }
+        let now = Instant::now();
         self.warmed = true;
         self.visible = Some(key);
+        self.closing = None;
+        let mut p = Presence::hidden(TOOLTIP_IN, TOOLTIP_OUT);
+        p.show(now);
+        self.presence = Some(p);
         true
     }
 
-    /// 离开整条边条:隐藏、降温并让所有在飞的旧计时失效。
+    /// 离开整条边条:降温并让所有在飞的旧计时失效;若标签仍可见则起柔和退场,
+    /// 若此前已在退场途中则保留它把退场丝滑播完,不硬掐断。
     pub fn reset(&mut self) -> bool {
         let changed = self.hovered.is_some() || self.visible.is_some() || self.warmed;
+        let now = Instant::now();
         self.generation = self.generation.wrapping_add(1);
         self.hovered = None;
-        self.visible = None;
         self.warmed = false;
+        if let Some(shown_key) = self.visible.take()
+            && let Some(mut p) = self.presence.take()
+        {
+            p.hide(now);
+            if p.mounted_at(now) {
+                self.closing = Some((shown_key, p));
+            }
+        } else {
+            self.visible = None;
+            self.presence = None;
+        }
         changed
     }
 
-    /// 当前是否该在这颗按钮右侧画文字。
+    /// 当前是否该在这颗按钮右侧画文字(仅看目标可见态,不含正在播完的退场残影)。
+    #[allow(dead_code)]
     pub fn is_visible(&self, key: &'static str) -> bool {
         self.visible == Some(key)
+    }
+
+    /// 这一刻这颗按钮上是否还挂着标签(含退场动画进行中)。单测与渲染共用。
+    #[cfg(test)]
+    fn progress_at(&self, key: &'static str, now: Instant) -> Option<f32> {
+        if self.visible == Some(key) {
+            return Some(self.presence.map_or(1.0, |p| p.value_at(now)));
+        }
+        if let Some((closing_key, p)) = self.closing
+            && closing_key == key
+            && p.mounted_at(now)
+        {
+            return Some(p.value_at(now));
+        }
+        None
+    }
+
+    /// 标签弹出/退场进度:`None` = 已完全隐藏;`Some(p)` = 显示或正在柔和退场。
+    /// 退场播完后不再请求帧,零后台开销。
+    pub fn label_progress(&self, key: &'static str, window: &Window) -> Option<f32> {
+        if self.visible == Some(key) {
+            return Some(match self.presence {
+                Some(p) => p.drive(window),
+                None => 1.0,
+            });
+        }
+        if let Some((closing_key, p)) = self.closing
+            && closing_key == key
+            && p.mounted_at(Instant::now())
+        {
+            return Some(p.drive(window));
+        }
+        None
     }
 }
 
@@ -137,10 +227,35 @@ impl HoverSession {
 #[derive(IntoElement)]
 struct HoverLabel {
     text: SharedString,
+    progress: f32,
 }
 
 impl RenderOnce for HoverLabel {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let bg = cx.theme().popover;
+        let border = cx.theme().border;
+        let card = div()
+            .font_family(cx.theme().font_family.clone())
+            .whitespace_nowrap()
+            .text_color(cx.theme().popover_foreground)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .rounded(px(6.0))
+            .py(px(2.0))
+            .px(px(8.0))
+            .text_size(rems(LABEL_FONT_SIZE))
+            .child(self.text);
+        let popped = reveal_box(card, self.progress)
+            .origin(RevealOrigin::Fraction(0.0, 0.5))
+            .start(0.36, 0.45)
+            .passthrough(true)
+            .chrome(chrome_style(move |el| {
+                el.bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .shadow_md()
+                    .rounded(px(6.0))
+            }));
         div()
             .absolute()
             .left(px(BUTTON + LABEL_GAP))
@@ -148,37 +263,29 @@ impl RenderOnce for HoverLabel {
             .h(px(BUTTON))
             .flex()
             .items_center()
-            .child(
-                div()
-                    .font_family(cx.theme().font_family.clone())
-                    .whitespace_nowrap()
-                    .bg(cx.theme().popover)
-                    .text_color(cx.theme().popover_foreground)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .shadow_md()
-                    .rounded(px(6.0))
-                    .py(px(2.0))
-                    .px(px(8.0))
-                    .text_size(rems(LABEL_FONT_SIZE))
-                    .child(self.text),
-            )
+            .child(popped)
     }
 }
 
-/// 三种按钮共用的 hover 接线与标签表面,避免 update / unread 走出另一套手感。
+/// 三种按钮共用的 hover 接线、交互波动与标签表面,避免 update / unread 走出另一套手感。
 fn with_hover_label<F>(
     button: Stateful<Div>,
     tip: SharedString,
-    label_visible: bool,
+    label_progress: Option<f32>,
     on_hover: F,
 ) -> Stateful<Div>
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,
 {
     button
+        .wave_rounded(px(4.0))
         .on_hover(on_hover)
-        .when(label_visible, move |el| el.child(HoverLabel { text: tip }))
+        .when_some(label_progress, move |el, progress| {
+            el.child(HoverLabel {
+                text: tip,
+                progress,
+            })
+        })
 }
 
 /// 单位方框换算:原版 viewBox 是 `0 0 16 16`,除以 16 即可。
@@ -492,7 +599,7 @@ pub const UPDATE: &[Shape] = &[
 pub fn update_button<F>(
     key: &'static str,
     tip: impl Into<SharedString>,
-    label_visible: bool,
+    label_progress: Option<f32>,
     dot: Entity<CornerDotView>,
     on_hover: F,
 ) -> Stateful<Div>
@@ -517,7 +624,7 @@ where
         //  border border-[var(--bg-surface)] animate-blink`
         .child(corner_dot_slot(dot));
 
-    with_hover_label(button, tip.into(), label_visible, on_hover)
+    with_hover_label(button, tip.into(), label_progress, on_hover)
 }
 
 /// 一个边条按钮的外壳(不含 `on_click`,由调用方挂)。
@@ -531,7 +638,7 @@ pub fn strip_button<F>(
     shapes: &'static [Shape],
     tip: impl Into<SharedString>,
     active: bool,
-    label_visible: bool,
+    label_progress: Option<f32>,
     on_hover: F,
 ) -> Stateful<Div>
 where
@@ -569,7 +676,7 @@ where
             )
         });
 
-    with_hover_label(button, tip.into(), label_visible, on_hover)
+    with_hover_label(button, tip.into(), label_progress, on_hover)
 }
 
 /// 未读完成入口。图形与行为仍是原来的成功状态点,只把 Activity Bar 三类按钮的
@@ -577,7 +684,7 @@ where
 pub fn done_button<F>(
     key: &'static str,
     tip: impl Into<SharedString>,
-    label_visible: bool,
+    label_progress: Option<f32>,
     on_hover: F,
 ) -> Stateful<Div>
 where
@@ -602,7 +709,7 @@ where
                 .contrast(ui::bg_surface()),
         );
 
-    with_hover_label(button, tip.into(), label_visible, on_hover)
+    with_hover_label(button, tip.into(), label_progress, on_hover)
 }
 
 /// 全局 AI 状态徽标(挂在「折叠中间栏」那颗按钮的右上角)。
@@ -813,6 +920,51 @@ mod tests {
         assert!(!session.warmed);
         assert!(!session.is_visible("one"));
         assert!(matches!(session.enter("two"), HoverEnter::Delay(_)));
+    }
+
+    #[test]
+    fn 离开按钮与边条时标签柔和退场_热身切换立即清旧退场() {
+        let mut session = HoverSession::default();
+        let HoverEnter::Delay(generation) = session.enter("one") else {
+            panic!("第一颗应起表");
+        };
+        assert!(session.on_delay_elapsed(generation, "one"));
+        // 模拟已经展开到稳态后离开按钮:启动柔和退场,而非当场硬消失
+        if let Some(p) = session.presence.as_mut() {
+            p.retarget(1.0, Instant::now(), false);
+        }
+        assert!(session.leave("one"));
+        assert!(!session.is_visible("one"));
+        let mid = Instant::now() + TOOLTIP_OUT.duration / 2;
+        let mid_p = session
+            .progress_at("one", mid)
+            .expect("退场途中应保留平滑进度");
+        assert!(mid_p > 0.0 && mid_p < 1.0, "退场中途应平滑缩回: {mid_p}");
+        let done = Instant::now() + TOOLTIP_OUT.duration + Duration::from_millis(20);
+        assert!(session.progress_at("one", done).is_none(), "退场播完自动卸载");
+
+        // 退场还没播完时离开整条边条:不硬掐断正在播的退场
+        assert!(session.reset());
+        assert!(
+            session.progress_at("one", mid).is_some(),
+            "reset 不得硬掐断正在退场的旧标签"
+        );
+
+        // 重新热身后切到相邻按钮:旧退场立即清掉,不会两条标签同时出现
+        let HoverEnter::Delay(g2) = session.enter("one") else {
+            panic!("降温后应重新起表");
+        };
+        assert!(session.on_delay_elapsed(g2, "one"));
+        if let Some(p) = session.presence.as_mut() {
+            p.retarget(1.0, Instant::now(), false);
+        }
+        assert!(session.leave("one"));
+        assert_eq!(session.enter("two"), HoverEnter::ShowNow);
+        assert!(
+            session.progress_at("one", Instant::now()).is_none(),
+            "切到相邻按钮时旧退场立即清掉"
+        );
+        assert!(session.progress_at("two", Instant::now()).is_some());
     }
 
     #[test]

@@ -1407,7 +1407,8 @@ impl Render for GitPanel {
                 .gap(px(12.0))
                 .child(ui::desc_text(t("gitHistory", "remoteDisabled")))
                 .children(recovery)
-                .child(
+                .child(mt_ui::wave::wave_box(
+                    "enable-remote-git-wave",
                     crate::prompt::footer_button(
                         "enable-remote-git",
                         t("gitHistory", "enableEntry"),
@@ -1417,7 +1418,9 @@ impl Render for GitPanel {
                             crate::git::backend::request_enable(this.store.clone(), id, window, cx);
                         }
                     })),
-                );
+                    px(6.0),
+                    None,
+                ));
         }
 
         let section = SECTION_UI.with(|s| *s.borrow());
@@ -1511,13 +1514,16 @@ impl Render for GitPanel {
             // 起不来…)就在错误下面给一个重试入口,否则只能重启或换项目
             if self.repos.is_empty() {
                 root = root.child(
-                    div().flex().px(px(10.0)).pt(px(6.0)).child(
+                    div().flex().px(px(10.0)).pt(px(6.0)).child(mt_ui::wave::wave_box(
+                        "git-retry-discovery-wave",
                         crate::prompt::footer_button(
                             "git-retry-discovery",
                             t("gitHistory", "retryDiscovery"),
                         )
                         .on_click(cx.listener(|this, _, _window, cx| this.refresh_all(cx))),
-                    ),
+                        px(6.0),
+                        None,
+                    )),
                 );
             }
         }

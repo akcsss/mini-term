@@ -1,4 +1,5 @@
 use super::*;
+use mt_ui::wave::WaveExt as _;
 
 pub(super) struct CommitDraft {
     pub(super) input: Entity<TextareaState>,
@@ -961,6 +962,7 @@ impl GitChanges {
                     .text_color(ui::bg_base())
                     .cursor_pointer()
                     .hover(|el| el.opacity(0.9))
+                    .wave_tint(px(4.0), ui::bg_base())
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.commit(false, false, window, cx)
                     }))
@@ -996,6 +998,7 @@ impl GitChanges {
             .when(menu_enabled, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.opacity(0.9))
+                    .wave_tint(px(4.0), ui::bg_base())
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let entries = this.commit_menu(can_commit, stage_first_ok, cx);
                         let position = this.commit_menu_anchor(event.position(), window);

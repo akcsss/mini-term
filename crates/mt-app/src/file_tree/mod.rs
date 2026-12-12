@@ -143,6 +143,7 @@ use mt_project::watch::FsWatcher;
 use mt_ui::icons::FileIcon;
 use mt_ui::icons::vector::{Geom, Ink, Shape, VectorIcon};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::dnd::DragFilePath;
 use crate::file_ops::{FileBackendIdentity, FileClipboardEntry, FileOperationContext};
@@ -2846,6 +2847,7 @@ fn header_button(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .text_color(ui::text_muted())
         .cursor_pointer()
         .hover(|el| el.text_color(ui::text_primary()).bg(ui::border_subtle()))
+        .wave_rounded(px(3.0))
 }
 
 /// 放大镜。原版是 `viewBox="0 0 16 16"` 的 `circle(7,7,r=4.2)` + `M10.2 10.2L14 14`
@@ -3048,6 +3050,7 @@ impl Render for FileTree {
             .text_size(ui::font_px(11.0))
             .text_color(ui::text_muted())
             .hover(|el| el.text_color(ui::text_primary()).bg(ui::border_subtle()))
+            .wave_rounded(px(3.0))
             .tip(if collapsed {
                 t("fileTree", "header.expandPanel")
             } else {
@@ -3334,6 +3337,7 @@ impl Render for FileTree {
                             .cursor_pointer()
                             .text_color(ui::accent())
                             .hover(|el| el.bg(ui::border_subtle()))
+                            .wave_rounded(px(3.0))
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 this.refresh_root(cx);
                             }))
@@ -3644,6 +3648,7 @@ impl FileTree {
                     .text_size(ui::font_px(9.75))
                     .text_color(ui::text_muted())
                     .hover(|el| el.text_color(ui::text_primary()).bg(ui::border_subtle()))
+                    .wave_rounded(px(3.0))
                     .tip({
                         let editor = current.clone();
                         tr!("fileTree", "header.openWithEditor", editor = editor)
@@ -3668,6 +3673,7 @@ impl FileTree {
                     .cursor_pointer()
                     .text_color(ui::text_muted())
                     .hover(|el| el.text_color(ui::text_primary()).bg(ui::border_subtle()))
+                    .wave_rounded(px(3.0))
                     .tip(t("fileTree", "menu.chooseOtherEditor"))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -3952,6 +3958,7 @@ impl FileTree {
                 el.bg(ui::accent_subtle()).text_color(ui::accent())
             })
             .when(!is_active_file, |el| el.hover(|el| el.bg(ui::bg_overlay())))
+            .wave_rounded(px(3.0))
             .when(drop_highlight, |el| {
                 el.bg(ui::with_alpha(ui::accent(), 0.18))
             })

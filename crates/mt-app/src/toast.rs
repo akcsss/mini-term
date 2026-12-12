@@ -85,6 +85,7 @@ use gpui::{
 
 use mt_ui::motion::{LIST_REFLOW, TOAST_SLIDE_OUT, Transition, TweenMap};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::i18n::t;
 use crate::notify::ToastKind;
@@ -895,7 +896,9 @@ impl ToastLayer {
             .border_1()
             .border_color(ui::border_default())
             .shadow_lg()
-            .when(interactive, |el| el.cursor_pointer().occlude())
+            .when(interactive, |el| {
+                el.cursor_pointer().occlude().wave_rounded(px(6.0))
+            })
             // 叠在 HTML 预览上时这块归 GPUI(见 `native_view` 模块注释「输入的空域」)
             .child(crate::native_view::occluder())
             // `.toast-card:hover { transform: translateX(-2px) }`
@@ -971,8 +974,10 @@ impl ToastLayer {
                             .text_color(ui::text_muted())
                             .child("×")
                             .when(interactive, |el| {
-                                el.cursor_pointer()
+                                el.rounded(px(4.0))
+                                    .cursor_pointer()
                                     .hover(|el| el.text_color(ui::text_primary()))
+                                    .wave_rounded(px(4.0))
                                     // 原版这颗按钮带 `aria-label` / `title`
                                     // (`ToastContainer.tsx:69-70`);GPUI 没有无障碍树,
                                     // tooltip 是它唯一的等价物

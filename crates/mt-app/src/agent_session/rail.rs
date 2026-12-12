@@ -31,6 +31,7 @@ use mt_app_core::agent_session::{
 
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{ICON_SEARCH, icon};
@@ -816,6 +817,7 @@ impl AgentSessionView {
                     .justify_center()
                     .rounded(px(3.0))
                     .cursor_pointer()
+                    .wave_rounded(px(3.0))
                     .when(rail_focused && Some(ix) == tab_ix, |el| {
                         el.border_1().border_color(tokens.focus_ring)
                     })
@@ -984,6 +986,7 @@ impl AgentSessionView {
                     .rounded(px(6.0))
                     .text_size(px(12.0))
                     .cursor_pointer()
+                    .wave_rounded(px(6.0))
                     .text_color(if current {
                         tokens.text_strong
                     } else {

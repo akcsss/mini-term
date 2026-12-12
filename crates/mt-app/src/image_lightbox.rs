@@ -52,6 +52,7 @@ use crate::i18n::t;
 use crate::overlay;
 use crate::overlay_motion::{self, Presence};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 图片四周至少留这么多空(逻辑像素),「适应窗口」按扣掉它之后的视口算。
 const MARGIN: f32 = 32.0;
@@ -743,6 +744,7 @@ impl ImageLightbox {
             .when(enabled, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+                    .wave_rounded(px(4.0))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         // 退场中不接点击(工具栏正往顶边外滑)
@@ -774,6 +776,7 @@ impl ImageLightbox {
             .justify_center()
             .rounded(px(4.0))
             .cursor_pointer()
+            .wave_rounded(px(4.0))
             .text_size(ui::font_px(12.0))
             .text_color(if active {
                 ui::accent()
@@ -1008,8 +1011,8 @@ impl Render for ImageLightbox {
                         .debug_selector(|| "image-lightbox".into())
                         .w(viewport.width)
                         .h(viewport.height)
-                        // 遮罩压暗随开合渐变(不是内容闪现);图片本身不淡入
-                        .bg(gpui::hsla(0.0, 0.0, 0.0, 0.5 * progress))
+                        // 遮罩压暗随开合渐变(不是内容闪现;钳到 0..=1 防弹簧过冲把黑幕加深);图片本身不淡入
+                        .bg(gpui::hsla(0.0, 0.0, 0.0, 0.5 * progress.clamp(0.0, 1.0)))
                         // 退场中不拦:点哪儿都直接落到下面,也不再收键盘
                         .when(interactive, |el| {
                             el.track_focus(&self.focus)
@@ -1086,7 +1089,8 @@ impl ImageLightbox {
         let src = image.size(0);
         let image_px = (src.width.0.max(0) as u32, src.height.0.max(0) as u32);
         // 动画进行中沿用双线性 img;静止且倍率 ≥ 300% 时给单帧位图上最近邻像素格贴图
-        let geom = (interactive && self.pixelate && progress >= 1.0)
+        let settled = !self.presence.running_at(Instant::now()) && (progress - 1.0).abs() < 1e-4;
+        let geom = (interactive && self.pixelate && settled)
             .then(|| {
                 lightbox_pixel_geom(
                     image_px,
@@ -1135,12 +1139,24 @@ impl ImageLightbox {
 }
 
 /// 开合进度 `progress` 下图片该画在哪:中心从 `origin` 那一点走到终矩形的中心,尺寸从 0
-/// 等比长到终尺寸 —— 从点开它的地方放大到位。起点零尺寸,收起时缩回那一点就是没了,
-/// 不留一块小图「啪」地消失。
+/// 等比长到终尺寸;过冲段(`progress > 1.0`,配 `SpringPop` 峰值约 `1.076`)围绕终中心
+/// 膨出 5%~10% 再优雅回缩到 100%。
 fn zoom_rect(progress: f32, origin: Point<f32>, target: gpui::Bounds<f32>) -> gpui::Bounds<f32> {
-    let p = progress.clamp(0.0, 1.0);
-    if p >= 1.0 {
+    const MAX_ZOOM_OVERSHOOT: f32 = 1.12;
+    let p = progress.max(0.0);
+    if (p - 1.0).abs() < 1e-5 {
         return target;
+    }
+    if p > 1.0 {
+        let scale = p.min(MAX_ZOOM_OVERSHOOT);
+        let center_x = target.origin.x + target.size.width / 2.0;
+        let center_y = target.origin.y + target.size.height / 2.0;
+        let width = target.size.width * scale;
+        let height = target.size.height * scale;
+        return gpui::Bounds {
+            origin: point(center_x - width / 2.0, center_y - height / 2.0),
+            size: size(width, height),
+        };
     }
     let lerp = |from: f32, to: f32| from + (to - from) * p;
     let center_x = lerp(origin.x, target.origin.x + target.size.width / 2.0);
@@ -1354,7 +1370,15 @@ mod tests {
         assert_eq!(start.size, size(0.0, 0.0));
         assert!(close(start.origin.x, click.x) && close(start.origin.y, click.y));
         assert_eq!(zoom_rect(1.0, click, target), target);
-        assert_eq!(zoom_rect(2.0, click, target), target, "越界钳住");
+        // 弹簧过冲段(约 +7.6%):保持宽高比且围绕终图中心微扩再回缩
+        let over = zoom_rect(1.076, click, target);
+        assert!(close(over.size.width, target.size.width * 1.076));
+        assert!(close(over.size.height, target.size.height * 1.076));
+        assert!(close(over.size.width / over.size.height, 2.0), "过冲宽高比不变");
+        // 极端越界钳在 +12% 上限
+        let capped = zoom_rect(2.0, click, target);
+        assert!(close(capped.size.width, target.size.width * 1.12), "越界钳在上限");
+        assert!(close(capped.size.height, target.size.height * 1.12), "越界钳在上限");
         let mid = zoom_rect(0.5, click, target);
         assert!(close(mid.size.width / mid.size.height, 2.0), "宽高比不变");
         let center = point(

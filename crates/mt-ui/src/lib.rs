@@ -100,6 +100,7 @@ pub mod motion;
 pub mod terminal;
 pub mod theme_bridge;
 pub mod tooltip;
+pub mod wave;
 
 pub use background::{BackgroundArtElement, Fit, background_art, fit_bounds};
 pub use chart::{ChartCanvas, ChartColors, ChartKey, ChartModel, ChartStyle};

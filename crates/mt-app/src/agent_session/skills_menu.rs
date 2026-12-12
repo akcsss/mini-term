@@ -20,6 +20,7 @@ use mt_app_core::agent_session::{
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::icons::{ICON_ROTATE_CCW, icon};
 use super::theme::{ChatTokens, ChatTypography};
@@ -195,6 +196,7 @@ pub(super) fn render_skill_menu_rows(
                         .cursor_pointer()
                         .text_color(tokens.text_strong)
                         .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(4.0))
                         .child(icon(ICON_ROTATE_CCW, 12.0, tokens.text_strong))
                         .child(t("agentSession", "skillsRetry"))
                         .on_click(cx.listener(|this, _, window, cx| {

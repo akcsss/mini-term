@@ -51,6 +51,7 @@ use super::{
 };
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 没有按钮时连接带的宽(Winc 的 `DIFF_RIBBON`)。
 const RIBBON_W: f32 = 48.0;
@@ -341,6 +342,7 @@ fn gutter_cell(
             .cursor_pointer()
             .bg(fold_bg())
             .hover(|el| el.bg(fold_hover_bg()))
+            .wave_rounded(px(0.0))
             .on_click(move |_: &ClickEvent, _window, cx| {
                 state.update(cx, |s, cx| {
                     s.expand(gap, start, fold::Expand::All);
@@ -496,6 +498,7 @@ fn op_button(
     .when(enabled, move |el| {
         el.cursor_pointer()
             .hover(move |el| el.border_color(color))
+            .wave_tint(px(3.0), color)
             .on_click(move |_: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if still_there(&state, cx, |s| s.change_is(c, key)) {
@@ -522,6 +525,7 @@ fn change_check(state: &Entity<DiffState>, target: ArrowTarget, center: (f32, f3
     )
     .cursor_pointer()
     .hover(|el| el.border_color(ui::accent()))
+    .wave_rounded(px(3.0))
     .child(tick_mark(Tick::of(picked, total)))
     .on_click(move |_: &ClickEvent, _window, cx| {
         cx.stop_propagation();

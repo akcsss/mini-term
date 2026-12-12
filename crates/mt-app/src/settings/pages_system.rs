@@ -18,6 +18,7 @@ use crate::extensions::format_size;
 use crate::i18n::{t, tr};
 use crate::prompt::show_alert;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 use crate::update_check::{
     ReleaseInfo, compare_versions, fetch_latest_release, format_published_at, is_prerelease,
     resolve_include_prerelease,
@@ -830,6 +831,7 @@ impl SettingsView {
                                     .hover(|el| {
                                         el.border_color(ui::accent()).text_color(ui::accent())
                                     })
+                                    .wave_rounded(px(6.0))
                                     .on_click(cx.listener(|this, _, _window, cx| {
                                         this.check_update(false, cx)
                                     }))

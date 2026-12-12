@@ -79,6 +79,7 @@ use gpui::{
 };
 use mt_ui::icons::FileIcon;
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use closed::{ClosedTab, ClosedTabs, ReopenPick};
 use paths::PathSemantics;
@@ -2500,6 +2501,7 @@ impl Render for WorkbenchTabBar {
                             .text_color(ui::text_secondary())
                     })
             })
+            .wave_rounded(px(2.0))
             .child(t("terminalArea", "terminal"));
         #[cfg(test)]
         let terminal_tab = {
@@ -2605,6 +2607,7 @@ impl Render for WorkbenchTabBar {
                                     .text_color(ui::text_secondary())
                             })
                     })
+                    .wave_rounded(px(2.0))
                     .child(icon)
                     .child(
                         div()
@@ -2645,6 +2648,7 @@ impl Render for WorkbenchTabBar {
                             .rounded(px(3.0))
                             .text_color(ui::text_muted())
                             .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+                            .wave_rounded(px(3.0))
                             .child("×")
                             .on_click(cx.listener(move |this, _event, window, cx| {
                                 cx.stop_propagation();

@@ -54,6 +54,7 @@ use super::{FileViewer, TOOLBAR_CONTROL_H, toolbar_outline_button};
 use crate::i18n::t;
 use crate::image_lightbox::{ZOOM_STEP, fit_zoom, wheel_zoom_factor, zoom_about, zoom_scroll_px};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 「适应窗口」时图片四周至少留这么多空(逻辑像素),与旧版内容区的 `p(24)` 一致。
 const FIT_PADDING: f32 = 24.0;
@@ -703,6 +704,7 @@ impl FileViewer {
                 .when(enabled, |el| {
                     el.cursor_pointer()
                         .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+                        .wave_rounded(px(4.0))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             if this.image_view.get_mut().step(zoom_in) {
                                 cx.notify();

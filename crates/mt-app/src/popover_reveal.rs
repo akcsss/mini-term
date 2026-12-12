@@ -39,18 +39,16 @@ use gpui::{
     LayoutId, MouseExitEvent, MouseMoveEvent, Pixels, Refineable as _, ScrollEvent, Style, Styled,
     Window, canvas, div, point, px, size,
 };
-use mt_ui::motion::{Easing, cubic_bezier_at, ease};
+use mt_ui::motion::{POPOVER_IN, POPOVER_OUT, ease};
 
-/// 打开动画的全程时长(ease-out)。半路掉头时按剩余路程折算。
-pub const REVEAL_OPEN: Duration = Duration::from_millis(220);
-/// 收起动画的全程时长(ease-in)。
-pub const REVEAL_CLOSE: Duration = Duration::from_millis(155);
-/// 起点小框的宽 = 终宽 × 这个比例(以原点为中心)。
-pub const REVEAL_START_W: f32 = 0.10;
-/// 起点小框的高 = 终高 × 这个比例(从顶边往下长)。
+/// 打开动画的全程时长(SpringPop,舒展弹出超过约 6.4% 再优雅回缩)。半路掉头时按剩余路程折算。
+pub const REVEAL_OPEN: Duration = POPOVER_IN.duration;
+/// 收起动画的全程时长(强 ease-out,顺滑收回触发点)。
+pub const REVEAL_CLOSE: Duration = POPOVER_OUT.duration;
+/// 起点小框的宽 = 终宽 × 这个比例(以原点为中心,既饱满又不越出贴边 10% 处原点的边界)。
+pub const REVEAL_START_W: f32 = 0.18;
+/// 起点小框的高 = 终高 × 这个比例(从锚边展开)。
 pub const REVEAL_START_H: f32 = 0.0;
-/// 收起用的 ease-in 曲线控制点(CSS 关键字 `ease-in`;`mt_ui::motion::Easing` 里没有这一条)。
-const EASE_IN: (f32, f32, f32, f32) = (0.42, 0.0, 1.0, 1.0);
 
 // ─── 纯数:插值矩形 ───────────────────────────────────────────
 
@@ -101,27 +99,50 @@ pub fn reveal_rect(progress: f32, target: FrameRect, origin_x: f32) -> FrameRect
     reveal_rect_aligned(progress, target, origin_x, false)
 }
 
-/// 开合进度 `progress`(0 = 收起,1 = 全开,已缓动)下可见框体的矩形:
+/// 开合进度 `progress`(0 = 收起,1 = 全开,可含弹簧过冲 > 1.0)下可见框体的矩形:
 /// `from_bottom = false` 时顶边不动、向下展开;`from_bottom = true` 时底边不动、向上展开
 /// (贴近窗口底边向上翻转的悬停预览卡 / 浮层用)。
+///
+/// 过冲段(`progress > 1.0`,配合 `POPOVER_IN` 的 `SpringPop` 峰值约 `1.076`):
+/// 锚点 `(origin, 顶/底边)` 钉死不动,框体宽与高向远离锚点方向等比膨出 5%~10%,再柔和回缩至终矩形。
 pub fn reveal_rect_aligned(
     progress: f32,
     target: FrameRect,
     origin_x: f32,
     from_bottom: bool,
 ) -> FrameRect {
-    let p = progress.clamp(0.0, 1.0);
-    if p >= 1.0 {
-        // 全开时就是终矩形本身(免得浮点误差让框体差出零点几像素)
+    const MAX_OVERSHOOT: f32 = 0.12;
+    let p = progress.max(0.0);
+    if (p - 1.0).abs() < 1e-5 {
+        // 终态就是终矩形本身(免得浮点误差让框体差出零点几像素)
         return target;
     }
-    let origin = origin_x.clamp(0.0, target.width.max(0.0));
-    let half = target.width * REVEAL_START_W / 2.0;
+    let w = target.width.max(0.0);
+    let h = target.height.max(0.0);
+    let origin = origin_x.clamp(0.0, w);
+    if p > 1.0 {
+        let over = (p - 1.0).min(MAX_OVERSHOOT);
+        let left = -origin * over;
+        let right = w + (w - origin) * over;
+        let height = h * (1.0 + over);
+        let top = if from_bottom {
+            target.top - (height - h)
+        } else {
+            target.top
+        };
+        return FrameRect {
+            left: target.left + left,
+            top,
+            width: right - left,
+            height,
+        };
+    }
+    let half = w * REVEAL_START_W / 2.0;
     let left = (origin - half) * (1.0 - p);
-    let right = (origin + half) + (target.width - (origin + half)) * p;
-    let height = target.height * (REVEAL_START_H + (1.0 - REVEAL_START_H) * p);
+    let right = (origin + half) + (w - (origin + half)) * p;
+    let height = h * (REVEAL_START_H + (1.0 - REVEAL_START_H) * p);
     let top = if from_bottom {
-        target.top + (target.height - height)
+        target.top + (h - height)
     } else {
         target.top
     };
@@ -172,10 +193,9 @@ impl Reveal {
         }
         let t = elapsed.as_secs_f32() / self.duration.as_secs_f32();
         let eased = if self.to >= self.from {
-            ease(Easing::EaseOut, t)
+            ease(POPOVER_IN.easing, t)
         } else {
-            let (x1, y1, x2, y2) = EASE_IN;
-            cubic_bezier_at(x1, y1, x2, y2, t)
+            ease(POPOVER_OUT.easing, t)
         };
         self.from + (self.to - self.from) * eased
     }
@@ -322,7 +342,7 @@ impl RevealState {
                 .anchor
                 .map(|anchor| anchor.left() + anchor.size.width / 2.0),
             open: self.reveal.target_open(),
-            settled: !running && progress >= 1.0,
+            settled: !running && (progress - 1.0).abs() < 1e-4,
         })
     }
 }
@@ -522,8 +542,30 @@ impl Element for RevealFrame {
         } else {
             None
         };
-        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-            self.child.prepaint(window, cx);
+        let origin_y = if self.from_bottom {
+            target.height
+        } else {
+            0.0
+        };
+        let (dx, dy) = crate::overlay_motion::reveal_content_shift(
+            self.state.progress,
+            target,
+            (origin, origin_y),
+            (REVEAL_START_W, REVEAL_START_H),
+        );
+        let content_shift = point(px(dx), px(dy));
+        let has_shift = dx.abs() > 1e-3 || dy.abs() > 1e-3;
+        let edge_alpha = crate::overlay_motion::reveal_edge_opacity(self.state.progress);
+        crate::overlay_motion::with_opacity_prepaint(edge_alpha, frame, window, cx, |window, cx| {
+            window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                if has_shift {
+                    window.with_element_offset(content_shift, |window| {
+                        self.child.prepaint(window, cx);
+                    });
+                } else {
+                    self.child.prepaint(window, cx);
+                }
+            });
         });
         if !self.state.open && (occlude || self.chrome.is_none()) {
             hitbox = Some(window.insert_hitbox(frame, HitboxBehavior::BlockMouse));
@@ -548,8 +590,13 @@ impl Element for RevealFrame {
         let mask = ContentMask {
             bounds: prepaint.mask,
         };
+        let frame = prepaint.frame;
+        let edge_alpha = crate::overlay_motion::reveal_edge_opacity(self.state.progress);
         let Some(chrome) = self.chrome else {
-            window.with_content_mask(Some(mask), |window| self.child.paint(window, cx));
+            let child = &mut self.child;
+            crate::overlay_motion::with_opacity_paint(edge_alpha, frame, window, cx, |window, cx| {
+                window.with_content_mask(Some(mask), |window| child.paint(window, cx));
+            });
             return;
         };
         let hovered = chrome.hover_dependent()
@@ -586,14 +633,17 @@ impl Element for RevealFrame {
             }
         }
         // 底色 + 阴影 → 内容(裁剪窗内)→ 边框压在最上面(`Style::paint` 的顺序);
-        // 阴影随开合进度同步淡入淡出,避免 progress≈0 时一条细缝拖着满强度大阴影
+        // 阴影随开合进度同步淡入淡出,边缘极短区间随整层柔润显形/消隐
         let mut style = chrome.style(hovered);
         let strength = self.state.progress.clamp(0.0, 1.0);
         for shadow in style.box_shadow.iter_mut() {
             shadow.color.a *= strength;
         }
-        style.paint(prepaint.frame, window, cx, |window, cx| {
-            window.with_content_mask(Some(mask), |window| self.child.paint(window, cx));
+        let child = &mut self.child;
+        crate::overlay_motion::with_opacity_paint(edge_alpha, frame, window, cx, |window, cx| {
+            style.paint(frame, window, cx, |window, cx| {
+                window.with_content_mask(Some(mask), |window| child.paint(window, cx));
+            });
         });
     }
 }
@@ -623,11 +673,14 @@ mod tests {
                 (center - (10.0 + origin)).abs() < 1e-3,
                 "起点小框以原点为中心"
             );
-            // 终点就是终矩形;越界进度钳住
+            // 终点就是终矩形;负进度钳住;过冲(1.076)时以原点为锚向外膨出 7.6%
             assert_eq!(reveal_rect(1.0, target, origin), target);
-            assert_eq!(reveal_rect(1.7, target, origin), target);
             assert_eq!(reveal_rect(-0.3, target, origin), start);
-            // 全程:顶边不动,左右两边各自单调走向终矩形的左、右边,宽高单调长大
+            let over = reveal_rect(1.076, target, origin);
+            assert_eq!(over.top, target.top, "过冲时顶边锚点不动");
+            assert!((over.width - target.width * 1.076).abs() < 1e-2);
+            assert!((over.height - target.height * 1.076).abs() < 1e-2);
+            // 全程(0..=1):顶边不动,左右两边各自单调走向终矩形的左、右边,宽高单调长大
             let mut prev = start;
             for step in 1..=20 {
                 let rect = reveal_rect(step as f32 / 20.0, target, origin);
@@ -706,17 +759,20 @@ mod tests {
         assert!(!reveal.mounted_at(t0));
         assert!(!reveal.target_open());
 
-        // 打开:ease-out,从 0 单调走到 1,跑满 REVEAL_OPEN 就停
+        // 打开:SpringPop 弹簧从 0 冲过 1.0(+5%~10%)再回缩至 1.0,跑满 REVEAL_OPEN 就停
         reveal.retarget(1.0, t0, true);
         assert!(reveal.target_open());
         assert_eq!(reveal.value_at(t0), 0.0);
         assert!(reveal.running_at(t0) && reveal.mounted_at(t0));
-        let mut prev = 0.0;
-        for ms in (10..=220).step_by(10) {
+        let mut peak = 0.0_f32;
+        for ms in (5..=REVEAL_OPEN.as_millis() as u64).step_by(5) {
             let v = reveal.value_at(t0 + Duration::from_millis(ms));
-            assert!(v >= prev, "打开过程单调");
-            prev = v;
+            peak = peak.max(v);
         }
+        assert!(
+            (1.05..=1.10).contains(&peak),
+            "打开过冲峰值应在 5%~10% 之间: {peak}"
+        );
         let opened = t0 + REVEAL_OPEN;
         assert_eq!(reveal.value_at(opened), 1.0);
         assert!(!reveal.running_at(opened), "播完就不再要帧");
@@ -725,7 +781,7 @@ mod tests {
         // 半路掉头:打开到一半再点,从当前进度反向收,不跳变
         let mut reveal = Reveal::hidden(t0);
         reveal.retarget(1.0, t0, true);
-        let mid = t0 + Duration::from_millis(80);
+        let mid = t0 + Duration::from_millis(35);
         let before = reveal.value_at(mid);
         assert!(before > 0.0 && before < 1.0);
         reveal.retarget(0.0, mid, true);

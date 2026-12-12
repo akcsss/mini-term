@@ -90,6 +90,7 @@ use crate::project_switcher::{CursorStep, hint, page_size, step_cursor_index};
 use crate::prompt::{autofocus, close_guarded, open_guarded};
 use crate::store::{AppStore, StoreEvent};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 actions!(
     mini_term,
@@ -881,6 +882,7 @@ impl QuickOpenPanel {
                 .cursor_pointer()
                 .when(is_cursor, |el| el.bg(ui::accent_subtle()))
                 .when(!is_cursor, |el| el.hover(|el| el.bg(ui::border_subtle())))
+                .wave_rounded(px(0.0))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.cursor = row;
                     this.accept(window, cx);

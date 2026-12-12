@@ -65,6 +65,7 @@ use mt_project::git::GitStatus;
 use mt_remote::GitContext;
 use mt_ui::icons::{FileIcon, Shape, VectorIcon};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::{WaveExt as _, wave_box};
 
 use crate::i18n::t;
 use crate::notify::ToastKind;
@@ -249,14 +250,20 @@ fn icon_button_with(
             .opacity(0.5)
             .child(icon(shapes, ICON_SIZE, ui::text_muted()));
     }
-    base.cursor_pointer()
-        .hover(|el| el.bg(button_hover_bg()))
-        .child(swap_icon(
-            shapes,
-            ICON_SIZE,
-            ui::text_secondary(),
-            hover_ink,
-        ))
+    let base = base
+        .cursor_pointer()
+        .hover(|el| el.bg(button_hover_bg()));
+    let base = if hover_ink == ui::color_error() {
+        base.wave_tint(px(4.0), ui::color_error())
+    } else {
+        base.wave_rounded(px(4.0))
+    };
+    base.child(swap_icon(
+        shapes,
+        ICON_SIZE,
+        ui::text_secondary(),
+        hover_ink,
+    ))
 }
 
 /// 图标按钮:24px 方形点击区、圆角 4;悬停薄纱底 + 图标转主色;禁用压淡。
@@ -350,6 +357,7 @@ pub fn chip_button(
     base.cursor_pointer()
         .text_color(ui::text_secondary())
         .hover(|el| el.bg(button_hover_bg()).text_color(ui::text_primary()))
+        .wave_rounded(px(4.0))
         .child(swap_icon(
             shapes,
             ICON_SIZE,
@@ -410,10 +418,15 @@ pub fn action_button(
     } else {
         ui::accent()
     };
-    base.cursor_pointer().hover(move |el| match kind {
+    let base = base.cursor_pointer().hover(move |el| match kind {
         ButtonKind::Primary => el.opacity(0.9),
         ButtonKind::Ghost | ButtonKind::Danger => el.border_color(tone).text_color(tone),
-    })
+    });
+    match kind {
+        ButtonKind::Primary => base.wave_tint(px(4.0), ui::bg_base()),
+        ButtonKind::Danger => base.wave_tint(px(4.0), ui::color_error()),
+        ButtonKind::Ghost => base.wave_rounded(px(4.0)),
+    }
 }
 
 /// 行内的小号文字按钮(diff hunk 头上的「暂存此块」这类):边框 + 弱化文字,悬停转
@@ -446,9 +459,15 @@ pub fn text_button(
         })
         .child(label.into())
         .when(enabled, |el| {
-            el.cursor_pointer()
+            let el = el
+                .cursor_pointer()
                 .bg(ui::bg_surface())
-                .hover(move |el| el.border_color(tone).text_color(tone))
+                .hover(move |el| el.border_color(tone).text_color(tone));
+            if danger {
+                el.wave_tint(px(4.0), ui::color_error())
+            } else {
+                el.wave_rounded(px(4.0))
+            }
         })
         .when(!enabled, |el| el.opacity(0.5))
 }
@@ -489,6 +508,7 @@ pub fn segment(
             el.text_color(ui::text_secondary())
                 .hover(|el| el.bg(hover_bg()).text_color(ui::text_primary()))
         })
+        .wave_rounded(px(3.0))
         .child(label.into())
 }
 
@@ -761,7 +781,10 @@ impl SectionHeader {
             .px(px(8.0))
             .when(self.group, |el| el.rounded(px(4.0)))
             .when_some(self.open, |el, open| {
-                el.cursor_pointer().hover(|el| el.bg(hover_bg())).child(
+                el.cursor_pointer()
+                    .hover(|el| el.bg(hover_bg()))
+                    .wave_rounded(px(if self.group { 4.0 } else { 2.0 }))
+                    .child(
                     div()
                         .flex_none()
                         .w(px(ICON_SIZE))
@@ -924,6 +947,7 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
             el.bg(ui::accent_subtle()).child(selection_bar())
         })
         .when(!selected, |el| el.hover(|el| el.bg(hover_bg())))
+        .wave_rounded(px(4.0))
 }
 
 // ─── 文件行 ───────────────────────────────────────────────────
@@ -1173,12 +1197,32 @@ pub fn dialog_footer(
     } else {
         ok_button.primary()
     };
+    let ok_el = if disabled {
+        ok_button.into_any_element()
+    } else {
+        wave_box(
+            "git-dialog-ok-wave",
+            ok_button,
+            px(6.0),
+            Some(if danger {
+                ui::color_error()
+            } else {
+                ui::bg_base()
+            }),
+        )
+        .into_any_element()
+    };
     DialogFooter::new()
         .children(cancel.map(|cancel| {
-            footer_button("cancel", cancel)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx))
+            wave_box(
+                "git-dialog-cancel-wave",
+                footer_button("cancel", cancel)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx)),
+                px(6.0),
+                None,
+            )
         }))
-        .child(ok_button)
+        .child(ok_el)
 }
 
 /// 弹窗正文的外壳。左右不另加内边距 —— Dialog 已给正文、标题、页脚同一份 16px,
@@ -1543,14 +1587,20 @@ pub fn show_git_error(
             .overlay_closable(true)
             .footer(
                 DialogFooter::new()
-                    .child(footer_button("copy", t("gitBranch", "copy")).on_click(
-                        move |_, _window, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                copy_text.clone(),
-                            ));
-                        },
+                    .child(wave_box(
+                        "git-error-copy-wave",
+                        footer_button("copy", t("gitBranch", "copy")).on_click(
+                            move |_, _window, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copy_text.clone(),
+                                ));
+                            },
+                        ),
+                        px(6.0),
+                        None,
                     ))
-                    .child(
+                    .child(wave_box(
+                        "git-error-ok-wave",
                         footer_button("ok", t("gitBranch", "gotIt"))
                             .primary()
                             .on_click(|_, window, cx| {
@@ -1559,7 +1609,9 @@ pub fn show_git_error(
                                     cx,
                                 )
                             }),
-                    ),
+                        px(6.0),
+                        Some(ui::bg_base()),
+                    )),
             )
             .child(
                 form_body()

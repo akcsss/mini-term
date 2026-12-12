@@ -71,6 +71,7 @@ use gpui::{
 use mt_ui::icons::{Geom, Ink, Shape, VectorIcon};
 use mt_ui::rgb8;
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::i18n::{t, tr};
 use crate::popover_reveal::{
@@ -802,6 +803,16 @@ impl TitleBar {
                     ui::border_default()
                 })
             })
+            .map(|el| {
+                if danger {
+                    el.wave_tint(
+                        px(0.0),
+                        rgb8(CLOSE_HOVER_BG.0, CLOSE_HOVER_BG.1, CLOSE_HOVER_BG.2),
+                    )
+                } else {
+                    el.wave_rounded(px(0.0))
+                }
+            })
             .on_hover(cx.listener(move |this: &mut Self, hovered: &bool, _window, cx| {
                 let next = if *hovered {
                     Some(which)
@@ -860,6 +871,7 @@ impl TitleBar {
             .text_color(ui::text_primary())
             .cursor_pointer()
             .hover(|el| el.border_color(ui::accent()).bg(ui::border_subtle()))
+            .wave_full()
             .tip(t("app", "titleBar.projectSwitcher"))
             .on_click(cx.listener(|this, _event, window, cx| {
                 if this.switcher_open {
@@ -1009,6 +1021,7 @@ impl TitleBar {
                                 .hover(|el| el.bg(ui::border_subtle()))
                         }
                     })
+                    .wave_rounded(px(2.0))
                     .on_click(cx.listener(move |this, _event, window, cx| {
                         // 先收下拉(顺带把焦点还回去)再跑动作 —— 切项目会重建
                         // 终端视图并聚焦它,反过来会被还原焦点抢走光标

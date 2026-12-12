@@ -33,6 +33,7 @@ use gpui::{
 };
 use mt_ui::icons::{AiVendor, BrandIcon, Geom, Ink, Shape, VectorIcon};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::activity_bar;
 use crate::i18n::{t, tr};
@@ -161,6 +162,7 @@ impl TerminalsPanel {
             .cursor_pointer()
             .when(active, |el| el.bg(ui::border_subtle()))
             .hover(|el| el.bg(ui::border_subtle()))
+            .wave_rounded(px(4.0))
             .child(match vendor {
                 // 面板里跑着 AI:品牌图标当脸,一眼分清哪个面板是谁
                 Some(vendor) => BrandIcon::new(Some(vendor))
@@ -257,6 +259,7 @@ impl TerminalsPanel {
             .text_size(ui::font_px(16.0))
             .text_color(ui::text_muted())
             .hover(|el| el.bg(ui::border_subtle()).text_color(ui::accent()))
+            .wave_rounded(px(4.0))
             .tip(t("terminalArea", "newPanel"))
             .child("+")
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

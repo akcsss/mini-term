@@ -71,6 +71,7 @@ use crate::prompt::{close_guarded, is_open, kind, open_guarded};
 use crate::store::AppStore;
 use crate::tab_expansion::{TAB_WIDTH, expand_line};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 gpui::actions!(
     mini_term,
@@ -976,10 +977,13 @@ fn render_base(
         .items_center()
         .gap(px(6.0))
         .h(px(24.0))
+        .px(px(4.0))
+        .rounded(px(4.0))
         .cursor_pointer()
         .text_size(ui::font_px(12.0))
         .text_color(ui::text_secondary())
         .hover(|el| el.text_color(ui::text_primary()))
+        .wave_rounded(px(4.0))
         .child(git_ui::chevron(turns))
         .child(div().flex_none().child(t("gitCommit", "segments.base")))
         .child(

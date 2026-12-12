@@ -30,6 +30,7 @@ use super::message_rows::MessageLinkCtx;
 use crate::i18n::{t, tr};
 use crate::menu::{self, MenuEntry, MenuItem, MenuOptions};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// orca `min-w-52`。
 const LINK_MENU_MIN_WIDTH: f32 = 208.0;
@@ -322,6 +323,7 @@ fn link_menu_header(link: &ResolvedLink, ctx: MessageLinkCtx) -> MenuEntry {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(ui::with_alpha(ui::accent(), 0.2)))
+                    .wave_rounded(px(4.0))
                     .tip(copy_label)
                     .on_click(move |_, _window, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.to_string()));
@@ -624,8 +626,8 @@ mod tests {
                 cx,
             );
         });
-        // 根面板进场动画（`MENU_IN` 160ms，按真实时钟）播完前命中区被裁在起始小框里
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        // 根面板进场动画（`MENU_IN`，按真实时钟）播完前命中区被裁在展开框里
+        std::thread::sleep(mt_ui::motion::MENU_IN.duration + std::time::Duration::from_millis(50));
         vcx.update(|window, _| window.refresh());
         vcx.run_until_parked();
         let copy = vcx.debug_bounds("chat-link-copy").expect("复制钮画出来了");

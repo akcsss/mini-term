@@ -23,6 +23,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::dialog::DialogFooter;
 use gpui_component::text::{TextView, TextViewStyle};
+use mt_ui::wave::wave_box;
 
 use crate::extensions::format_size;
 use crate::i18n::{t, tr};
@@ -139,12 +140,16 @@ fn build_footer(
 ) -> DialogFooter {
     let url = release.url.clone();
     let version = release.version.clone();
+    let wrap = |id: &'static str, btn, primary: bool| {
+        wave_box(id, btn, px(6.0), primary.then(ui::bg_base))
+    };
 
     match stage {
         UpdateStage::Idle => {
             let store = store.clone();
             let ignore_ver = version.clone();
-            let mut footer = DialogFooter::new().child(
+            let mut footer = DialogFooter::new().child(wrap(
+                "update-ignore-wave",
                 footer_button("update-ignore", t("app", "update.ignore")).on_click(
                     move |_, window, cx| {
                         let ignore_ver = ignore_ver.clone();
@@ -154,7 +159,8 @@ fn build_footer(
                         close_guarded(kind::UPDATE_NOTES, window, cx);
                     },
                 ),
-            );
+                false,
+            ));
             if let Some(asset) = matched_asset {
                 let github_url = url.clone();
                 let dl_release = release.clone();
@@ -164,88 +170,108 @@ fn build_footer(
                     size = format_size(asset.size)
                 );
                 footer = footer
-                    .child(
+                    .child(wrap(
+                        "update-github-wave",
                         footer_button("update-github", t("app", "update.downloadFromGitHub"))
                             .on_click(move |_, _window, cx| {
                                 cx.open_url(&github_url);
                             }),
-                    )
-                    .child(
+                        false,
+                    ))
+                    .child(wrap(
+                        "update-later-wave",
                         footer_button("update-later", t("app", "update.later")).on_click(
                             |_, window, cx| {
                                 close_guarded(kind::UPDATE_NOTES, window, cx);
                             },
                         ),
-                    )
-                    .child(
+                        false,
+                    ))
+                    .child(wrap(
+                        "update-download-now-wave",
                         footer_button("update-download-now", dl_label)
                             .primary()
                             .on_click(move |_, _window, _cx| {
                                 updater::start_download(dl_release.clone());
                             }),
-                    );
+                        true,
+                    ));
             } else {
                 footer = footer
-                    .child(
+                    .child(wrap(
+                        "update-later-wave",
                         footer_button("update-later", t("app", "update.later")).on_click(
                             |_, window, cx| {
                                 close_guarded(kind::UPDATE_NOTES, window, cx);
                             },
                         ),
-                    )
-                    .child(
+                        false,
+                    ))
+                    .child(wrap(
+                        "update-download-wave",
                         footer_button("update-download", t("app", "update.download"))
                             .primary()
                             .on_click(move |_, window, cx| {
                                 cx.open_url(&url);
                                 close_guarded(kind::UPDATE_NOTES, window, cx);
                             }),
-                    );
+                        true,
+                    ));
             }
             footer
         }
         UpdateStage::FetchingChecksum
         | UpdateStage::Downloading { .. }
         | UpdateStage::Verifying => DialogFooter::new()
-            .child(
+            .child(wrap(
+                "update-cancel-download-wave",
                 footer_button("update-cancel-download", t("app", "update.cancelDownload"))
                     .on_click(|_, _window, _cx| {
                         updater::cancel_download();
                     }),
-            )
-            .child(
+                false,
+            ))
+            .child(wrap(
+                "update-background-wave",
                 footer_button("update-background", t("app", "update.hideInBackground"))
                     .primary()
                     .on_click(|_, window, cx| {
                         close_guarded(kind::UPDATE_NOTES, window, cx);
                     }),
-            ),
+                true,
+            )),
         UpdateStage::Ready { mode, .. } => {
             let reveal_ver = version.clone();
             let install_ver = version.clone();
             let action_label = updater::ready_action_label(*mode);
             DialogFooter::new()
-                .child(
+                .child(wrap(
+                    "update-later-wave",
                     footer_button("update-later", t("app", "update.later")).on_click(
                         |_, window, cx| {
                             close_guarded(kind::UPDATE_NOTES, window, cx);
                         },
                     ),
-                )
-                .child(
+                    false,
+                ))
+                .child(wrap(
+                    "update-open-folder-wave",
                     footer_button("update-open-folder", t("app", "update.openFolder")).on_click(
                         move |_, _window, cx| {
                             updater::reveal_downloaded(&reveal_ver, cx);
                         },
                     ),
-                )
-                .child(
+                    false,
+                ))
+                .child(wrap(
+                    "update-install-ready-wave",
                     footer_button("update-install-ready", action_label)
                         .primary()
                         .on_click(move |_, window, cx| {
                             updater::install_ready(&install_ver, window, cx);
                         }),
-                )
+                    true,
+                ))
         }
         UpdateStage::Failed(_) => {
             let store = store.clone();
@@ -253,7 +279,8 @@ fn build_footer(
             let github_url = url.clone();
             let retry_release = release.clone();
             DialogFooter::new()
-                .child(
+                .child(wrap(
+                    "update-ignore-wave",
                     footer_button("update-ignore", t("app", "update.ignore")).on_click(
                         move |_, window, cx| {
                             let ignore_ver = ignore_ver.clone();
@@ -263,28 +290,35 @@ fn build_footer(
                             close_guarded(kind::UPDATE_NOTES, window, cx);
                         },
                     ),
-                )
-                .child(
+                    false,
+                ))
+                .child(wrap(
+                    "update-github-wave",
                     footer_button("update-github", t("app", "update.downloadFromGitHub")).on_click(
                         move |_, _window, cx| {
                             cx.open_url(&github_url);
                         },
                     ),
-                )
-                .child(
+                    false,
+                ))
+                .child(wrap(
+                    "update-later-wave",
                     footer_button("update-later", t("app", "update.later")).on_click(
                         |_, window, cx| {
                             close_guarded(kind::UPDATE_NOTES, window, cx);
                         },
                     ),
-                )
-                .child(
+                    false,
+                ))
+                .child(wrap(
+                    "update-retry-wave",
                     footer_button("update-retry", t("app", "update.retryDownload"))
                         .primary()
                         .on_click(move |_, _window, _cx| {
                             updater::start_download(retry_release.clone());
                         }),
-                )
+                    true,
+                ))
         }
     }
 }

@@ -362,6 +362,7 @@ impl Workspace {
         global_status: crate::tree::StatusLight,
         unread: usize,
         update_shown: Option<Arc<crate::update_check::ReleaseInfo>>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         // 左侧窄边条(ActivityBar):折叠中间栏 / AI 历史 / 用量统计 / 设置。
@@ -399,7 +400,7 @@ impl Workspace {
                         t("app", "activityBar.expand")
                     },
                     middle_visible,
-                    self.activity_bar_hover.is_visible("toggle-middle"),
+                    self.activity_bar_hover.label_progress("toggle-middle", window),
                     Self::activity_bar_item_hover_listener("toggle-middle", cx),
                 )
                 // 全局 AI 状态徽标挂在这颗按钮上(中间栏承载项目列表)。
@@ -425,7 +426,7 @@ impl Workspace {
                     activity_bar::SESSIONS,
                     t("app", "activityBar.sessions"),
                     false,
-                    self.activity_bar_hover.is_visible("toggle-sessions"),
+                    self.activity_bar_hover.label_progress("toggle-sessions", window),
                     Self::activity_bar_item_hover_listener("toggle-sessions", cx),
                 )
                 .on_click(cx.listener(|this, _event, _window, cx| {
@@ -440,7 +441,7 @@ impl Workspace {
                     activity_bar::GIT,
                     t("app", "activityBar.git"),
                     false,
-                    self.activity_bar_hover.is_visible("toggle-git"),
+                    self.activity_bar_hover.label_progress("toggle-git", window),
                     Self::activity_bar_item_hover_listener("toggle-git", cx),
                 )
                 .on_click(
@@ -457,7 +458,7 @@ impl Workspace {
                     activity_bar::TERMINALS,
                     t("app", "activityBar.terminals"),
                     false,
-                    self.activity_bar_hover.is_visible("toggle-terminals"),
+                    self.activity_bar_hover.label_progress("toggle-terminals", window),
                     Self::activity_bar_item_hover_listener("toggle-terminals", cx),
                 )
                 .on_click(cx.listener(|this, _event, window, cx| {
@@ -478,7 +479,7 @@ impl Workspace {
                     activity_bar::STATS,
                     t("app", "activityBar.stats"),
                     false,
-                    self.activity_bar_hover.is_visible("toggle-usage"),
+                    self.activity_bar_hover.label_progress("toggle-usage", window),
                     Self::activity_bar_item_hover_listener("toggle-usage", cx),
                 )
                 .on_click(cx.listener(|this, _event, window, cx| this.toggle_usage(window, cx))),
@@ -492,7 +493,7 @@ impl Workspace {
                     activity_bar::SETTINGS,
                     t("app", "activityBar.settings"),
                     false,
-                    self.activity_bar_hover.is_visible("open-settings"),
+                    self.activity_bar_hover.label_progress("open-settings", window),
                     Self::activity_bar_item_hover_listener("open-settings", cx),
                 )
                 .on_click(cx.listener(|this, _event, window, cx| {
@@ -506,7 +507,7 @@ impl Workspace {
                     activity_bar::SSH,
                     t("app", "activityBar.ssh"),
                     false,
-                    self.activity_bar_hover.is_visible("open-ssh"),
+                    self.activity_bar_hover.label_progress("open-ssh", window),
                     Self::activity_bar_item_hover_listener("open-ssh", cx),
                 )
                 .on_click(cx.listener(|_this, _event, window, cx| {
@@ -519,7 +520,7 @@ impl Workspace {
                     activity_bar::MOBILE,
                     t("app", "activityBar.mobile"),
                     false,
-                    self.activity_bar_hover.is_visible("open-mobile-relay"),
+                    self.activity_bar_hover.label_progress("open-mobile-relay", window),
                     Self::activity_bar_item_hover_listener("open-mobile-relay", cx),
                 )
                 .on_click(cx.listener(|_this, _event, window, cx| {
@@ -552,7 +553,7 @@ impl Workspace {
                 activity_bar::update_button(
                     "open-update",
                     tip,
-                    self.activity_bar_hover.is_visible("open-update"),
+                    self.activity_bar_hover.label_progress("open-update", window),
                     self.update_dot.clone(),
                     Self::activity_bar_item_hover_listener("open-update", cx),
                 )
@@ -567,7 +568,7 @@ impl Workspace {
                     activity_bar::done_button(
                         "jump-attention",
                         t("app", "titleBar.status.done"),
-                        self.activity_bar_hover.is_visible("jump-attention"),
+                        self.activity_bar_hover.label_progress("jump-attention", window),
                         Self::activity_bar_item_hover_listener("jump-attention", cx),
                     )
                     .on_click(cx.listener(|this, _event, window, cx| {
@@ -737,8 +738,8 @@ impl Workspace {
         // 左右各留 10vw,顶 10vh、底 5vh(10vh + 85vh = 95vh)
         let usage_viewport = window.viewport_size();
         // 进出场与弹窗宿主里的全部弹窗同一套「从窗口顶边整块向下滑落 / 向上收回」:
-        // 遮罩压暗渐变,面板按最终尺寸排好完整滑入,退场反向收出视口顶边再卸。退场那几帧
-        // 遮罩不再拦点击、面板不再接鼠标(`toggle_usage` 那一下面板已经被告知不可见,定时器照停)
+        // 遮罩压暗渐变,面板按最终尺寸排好完整丝滑滑入(`EaseDrawer`),退场顺滑加速收出视口顶边再卸。
+        // 退场那几帧遮罩不再拦点击、面板不再接鼠标(`toggle_usage` 那一下面板已经被告知不可见,定时器照停)
         let usage_frame = self
             .usage_panel
             .as_ref()
@@ -760,7 +761,12 @@ impl Workspace {
                     .absolute()
                     .inset_0()
                     .when(open, |el| el.occlude())
-                    .bg(gpui::hsla(0.0, 0.0, 0.0, 0.5 * frame.progress))
+                    .bg(gpui::hsla(
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.5 * frame.progress.clamp(0.0, 1.0),
+                    ))
                     // 自绘模态不进 overlay 栈:开着时 HTML 预览的 WebView 不收鼠标。退场那几帧
                     // 遮罩已经不拦点击,WebView 跟着恢复(与 Dialog 族同口径,画面本来就压在
                     // WebView 之上);正在收的面板那块由 `occlude_native` 让出来
@@ -817,9 +823,11 @@ impl Workspace {
                                             div()
                                                 .id("usage-close")
                                                 .px(px(6.0))
+                                                .rounded(px(4.0))
                                                 .text_color(ui::text_muted())
                                                 .cursor_pointer()
                                                 .hover(|el| el.text_color(ui::color_error()))
+                                                .wave_tint(px(4.0), ui::color_error())
                                                 // 走 toggle 而不是直接改标志位 —— 可见性要透给
                                                 // 面板,否则关掉之后自动刷新定时器还在每 5s 跑
                                                 .on_click(cx.listener(
@@ -980,13 +988,13 @@ impl Render for Workspace {
             self.drawer_last_panel = None;
             self.detail_last = None;
             self.detail_presence = overlay_motion::Presence::hidden(
-                mt_ui::motion::OVERLAY_IN,
-                mt_ui::motion::OVERLAY_OUT,
+                mt_ui::motion::DRAWER_IN,
+                mt_ui::motion::DRAWER_OUT,
             );
             self.dock_last = None;
             self.dock_presence = overlay_motion::Presence::hidden(
-                mt_ui::motion::OVERLAY_IN,
-                mt_ui::motion::OVERLAY_OUT,
+                mt_ui::motion::DRAWER_IN,
+                mt_ui::motion::DRAWER_OUT,
             );
         }
         let drawer_panel = self.right_drawer.or_else(|| {
@@ -1167,8 +1175,14 @@ impl Render for Workspace {
                 }
             });
 
-        let toggle_strip =
-            self.render_activity_bar(middle_visible, global_status, unread, update_shown, cx);
+        let toggle_strip = self.render_activity_bar(
+            middle_visible,
+            global_status,
+            unread,
+            update_shown,
+            window,
+            cx,
+        );
         let (drawer_layer, dock_layer) =
             self.render_right_drawer(drawer_panel, drawer_width, window, cx);
         let usage_layer = self.render_usage_layer(window, cx);

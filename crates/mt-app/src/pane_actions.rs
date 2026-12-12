@@ -77,6 +77,7 @@ use crate::session_branch::{BranchMenuSegment, branch_menu_segment};
 use crate::store::{AppStore, resolve_fork_cwd};
 use crate::tree::{PaneState, PaneStatus, SplitDirection, SplitNode, StatusLight};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 这个状态算「AI 会话还活着」吗。
 pub fn is_ai_alive(status: PaneStatus) -> bool {
@@ -274,6 +275,7 @@ fn entry_chip(
                 .border_color(ui::accent())
                 .text_color(ui::text_primary())
         })
+        .wave_rounded(px(6.0))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             menu::close(window, cx);
@@ -342,6 +344,7 @@ fn manage_launchers_header_action() -> AnyElement {
             s.bg(ui::with_alpha(ui::accent(), 0.14))
                 .text_color(ui::accent())
         })
+        .wave_rounded(px(4.0))
         .tip(t("terminalArea", "manageLaunchers"))
         .on_click(|_, window, cx| {
             cx.stop_propagation();
@@ -1343,8 +1346,8 @@ mod tests {
                 cx,
             );
         });
-        // 根面板进场动画（`MENU_IN` 160ms，浮层豁免减少动画）播完前命中区被裁在起始小框里
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        // 根面板进场动画（`MENU_IN`，浮层豁免减少动画）播完前命中区被裁在展开框里
+        std::thread::sleep(mt_ui::motion::MENU_IN.duration + std::time::Duration::from_millis(50));
         vcx.update(|window, _| window.refresh());
         vcx.run_until_parked();
 

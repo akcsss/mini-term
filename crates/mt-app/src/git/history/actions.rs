@@ -39,6 +39,7 @@ use crate::i18n::{t, tr};
 use crate::menu::{self, MenuEntry, MenuItem};
 use crate::prompt::{Confirm, close_guarded, is_open, kind, open_guarded, show_alert};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 gpui::actions!(
     mini_term,
@@ -1631,6 +1632,7 @@ fn mode_row(
         .py(px(8.0))
         .rounded(px(4.0))
         .cursor_pointer()
+        .wave_rounded(px(4.0))
         .border_1()
         .border_color(if selected {
             ui::with_alpha(ui::accent(), 0.5)
