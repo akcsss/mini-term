@@ -1049,7 +1049,7 @@ mod tests {
         let t = target();
         // 左上角展开:p<1 轻收为负,p=1 严格归零,p>1 轻送为正且限幅
         let (x0, y0) = reveal_content_shift(0.0, t, (0.0, 0.0), (0.34, 0.24));
-        assert!(x0 < 0.0 && x0 >= -9.0 && y0 < 0.0 && y0 >= -9.0);
+        assert!((-9.0..0.0).contains(&x0) && (-9.0..0.0).contains(&y0));
         assert_eq!(
             reveal_content_shift(1.0, t, (0.0, 0.0), (0.34, 0.24)),
             (0.0, 0.0)

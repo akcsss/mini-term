@@ -833,9 +833,11 @@ impl Element for WaveLayer {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.position = Position::Absolute;
-        style.inset = Edges::all(px(0.0).into());
+        let style = Style {
+            position: Position::Absolute,
+            inset: Edges::all(px(0.0).into()),
+            ..Style::default()
+        };
         (window.request_layout(style, [], cx), ())
     }
 

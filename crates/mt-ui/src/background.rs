@@ -180,7 +180,7 @@ fn blur_render_image(full: &RenderImage, blur_px: f32) -> Option<Arc<RenderImage
     let passes = if blur_px <= 1.5 { 1 } else { 2 };
     let radius = ((blur_px * scale * 0.5).round() as usize).clamp(1, 16);
     box_blur_bgra(&mut buf, dst_w, dst_h, radius, passes);
-    for px_bytes in buf.chunks_exact_mut(4) {
+    for px_bytes in buf.as_chunks_mut::<4>().0 {
         px_bytes[3] = 0xFF;
     }
     let img = image::RgbaImage::from_raw(dst_w as u32, dst_h as u32, buf)?;
@@ -494,15 +494,15 @@ mod tests {
 
     #[test]
     fn 背景图盒模糊与降采样保持纯色不变() {
-        let src = vec![40u8, 80, 120, 255].repeat(16);
+        let src = [40u8, 80, 120, 255].repeat(16);
         let scaled = downscale_bgra(&src, 4, 4, 2, 2);
         assert_eq!(scaled.len(), 16);
-        for px in scaled.chunks_exact(4) {
+        for px in scaled.as_chunks::<4>().0 {
             assert_eq!(px, &[40, 80, 120, 255]);
         }
         let mut buf = scaled;
         box_blur_bgra(&mut buf, 2, 2, 2, 2);
-        for px in buf.chunks_exact(4) {
+        for px in buf.as_chunks::<4>().0 {
             assert_eq!(&px[..3], &[40, 80, 120]);
         }
     }

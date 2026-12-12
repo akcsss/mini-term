@@ -540,9 +540,10 @@ impl ChatTokens {
                 composer_border
             }
         });
-        let composer_glow = pack_ref
-            .composer_glow
-            .unwrap_or_else(|| if themed { opaque_accent } else { text_strong });
+        let composer_glow =
+            pack_ref
+                .composer_glow
+                .unwrap_or(if themed { opaque_accent } else { text_strong });
 
         let card_bg = resolve_surface(
             pack_ref.card_bg,
