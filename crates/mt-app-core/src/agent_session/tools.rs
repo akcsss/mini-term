@@ -321,6 +321,25 @@ pub fn clip_preview(text: &str, max: usize) -> String {
     format!("{at_word}…")
 }
 
+/// 读 / 编辑工具入参里放文件路径的键，各家不一：Claude `file_path` / `notebook_path`、
+/// pi `path`、agy `Path`（读 / 写 / 改，1.5.x 实测）与旧版的 `TargetFile` / `AbsolutePath`。
+const FILE_PATH_KEYS: &[&str] = &[
+    "file_path",
+    "notebook_path",
+    "path",
+    "Path",
+    "TargetFile",
+    "AbsolutePath",
+];
+
+/// 入参里拿不到路径时拿摘要兜底。agy 的摘要是 ACP 工具标题 `File <路径>`（读 / 写 / 改同一个
+/// 前缀），先剥掉 —— 不剥就把 `File C:/…` 当成相对路径拼到工作目录上，文件页报「父目录不可访问」。
+fn summary_file_path(summary: &str) -> Option<String> {
+    let s = summary.trim();
+    let s = s.strip_prefix("File ").map(str::trim_start).unwrap_or(s);
+    (!s.is_empty()).then(|| s.to_string())
+}
+
 /// 路径的文件名部分（兼容 `\` 与 `/`）。
 pub fn path_basename(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['/', '\\']);
@@ -511,9 +530,12 @@ pub fn tool_line_label(input: &ToolLineInput<'_>) -> ToolLineLabel {
                 .map(str::trim)
                 .filter(|p| !p.is_empty())
                 .map(str::to_string)
-                .or_else(|| input_text(value.as_ref(), "file_path"))
-                .or_else(|| input_text(value.as_ref(), "path"))
-                .or_else(|| (!summary.is_empty()).then(|| summary.clone()));
+                .or_else(|| {
+                    FILE_PATH_KEYS
+                        .iter()
+                        .find_map(|k| input_text(value.as_ref(), k))
+                })
+                .or_else(|| summary_file_path(&summary));
             if let Some(p) = path {
                 label.target = path_basename(&p).to_string();
                 label.title = p.clone();
@@ -1488,6 +1510,63 @@ mod tests {
             has_output: false,
             diff_path: None,
         })
+    }
+
+    /// 用户报的 bug：agy 的 `read_file` 摘要是 ACP 标题 `File C:/…`、路径在入参的 `Path` 里（大写），
+    /// 以前只认 `file_path` / `path`，退到摘要把整串「File C:/…」当路径，点开文件页报
+    /// 「父目录不可访问: <项目根>\File C:/…」。数据取自真实会话库。
+    #[test]
+    fn agy_读改写工具的路径取自入参_path_摘要兜底剥掉_file_前缀() {
+        let read = label(
+            ToolCategory::Read,
+            "read_file",
+            "File C:/Users/dev/.agents/skills/find-animation-opportunities/SKILL.md",
+            r#"{"EndLine":400,"Path":"C:\\Users\\dev\\.agents\\skills\\find-animation-opportunities\\SKILL.md","StartLine":1}"#,
+            ToolStatus::Completed,
+        );
+        assert_eq!(read.verb, Some(ToolRowVerb::Read));
+        assert_eq!(
+            read.file_path.as_deref(),
+            Some("C:\\Users\\dev\\.agents\\skills\\find-animation-opportunities\\SKILL.md")
+        );
+        assert_eq!(read.target, "SKILL.md");
+
+        let write = label(
+            ToolCategory::Edit,
+            "write_file",
+            "File scratch/probe.mjs",
+            r#"{"Content":"x","Overwrite":true,"Path":"D:\\repo\\scratch\\probe.mjs"}"#,
+            ToolStatus::Running,
+        );
+        assert_eq!(
+            write.file_path.as_deref(),
+            Some("D:\\repo\\scratch\\probe.mjs")
+        );
+
+        // 旧版 agy 的写 / 改用 `TargetFile`
+        let legacy = label(
+            ToolCategory::Edit,
+            "replace_file_content",
+            "",
+            r#"{"TargetFile":"D:\\repo\\a.rs"}"#,
+            ToolStatus::Completed,
+        );
+        assert_eq!(legacy.file_path.as_deref(), Some("D:\\repo\\a.rs"));
+
+        // 入参缺失时拿标题兜底，剥掉「File 」
+        let bare = label(
+            ToolCategory::Read,
+            "read_file",
+            "File relay-server/protocol/src/lib.rs",
+            "",
+            ToolStatus::Completed,
+        );
+        assert_eq!(
+            bare.file_path.as_deref(),
+            Some("relay-server/protocol/src/lib.rs")
+        );
+        assert_eq!(bare.target, "lib.rs");
+        assert_eq!(bare.title, "relay-server/protocol/src/lib.rs");
     }
 
     #[test]

@@ -12,9 +12,9 @@ use crate::Namespace;
 /// 命名空间总数（生成器对账用，测试断言防漂移）
 pub const NAMESPACE_COUNT: usize = 40;
 /// 中文条目总数
-pub const ZH_ENTRY_COUNT: usize = 2743;
+pub const ZH_ENTRY_COUNT: usize = 2744;
 /// 英文条目总数
-pub const EN_ENTRY_COUNT: usize = 2743;
+pub const EN_ENTRY_COUNT: usize = 2744;
 
 #[rustfmt::skip]
 static AGENT_SESSION_ZH: &[(&str, &str)] = &[
@@ -1788,6 +1788,7 @@ static FILE_VIEWER_ZH: &[(&str, &str)] = &[
     ("deletedOnDisk", "文件已被删除。保存会按原路径重新创建它。"),
     ("dontSave", "不保存"),
     ("encodingTip", "文件编码：{encoding}，保存时按此编码写回"),
+    ("externalReadOnly", "该文件在项目目录之外，已只读打开"),
     ("externallyChanged", "文件已被外部修改"),
     ("forceSave", "仍然覆盖"),
     ("htmlPreviewNote", "简版渲染：不跑 CSS 与脚本，需要真实效果请用浏览器打开"),
@@ -1876,6 +1877,7 @@ static FILE_VIEWER_EN: &[(&str, &str)] = &[
     ("deletedOnDisk", "This file was deleted. Saving will recreate it at its original path."),
     ("dontSave", "Don't Save"),
     ("encodingTip", "File encoding: {encoding}; saving writes it back in this encoding"),
+    ("externalReadOnly", "This file is outside the project folder and is opened read-only"),
     ("externallyChanged", "File was modified externally"),
     ("forceSave", "Overwrite Anyway"),
     ("htmlPreviewNote", "Simplified rendering: no CSS or scripts — open in a browser for the real thing"),

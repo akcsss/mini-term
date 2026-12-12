@@ -1273,6 +1273,7 @@ mod tests {
             project_id: "p".into(),
             project_root: PathBuf::from("/r"),
             path: PathBuf::from(path),
+            external: false,
         };
         let a = DiffTarget::Disk(workbench_area::document_key(&source("/r/a.rs")));
         assert_eq!(

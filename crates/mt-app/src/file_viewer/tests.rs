@@ -159,6 +159,7 @@ fn 打开文件定位带列号时光标落在那一列(cx: &mut gpui::TestAppCon
         project_id: "p1".into(),
         project_root: dir.clone(),
         path: path.clone(),
+        external: false,
     };
     let target = LineTarget::line(3).with_column(Some(9));
     let mut slot = None;
@@ -193,6 +194,92 @@ fn 打开文件定位带列号时光标落在那一列(cx: &mut gpui::TestAppCon
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 用户报的 bug：GUI 会话里点 agent 读过的 `~/.agents/skills/.../SKILL.md`（项目外），文件页只给一页
+/// 「路径不在项目根目录内」。现在项目外的文件以它所在目录为围栏、只读打开：内容读得出来，
+/// 工具栏有「只读」徽标，改了也存不回去（盘上原样）。
+#[gpui::test]
+fn 项目外的文件只读打开_读得出内容但存不回去(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!(
+        "mini-term-external-doc-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let project = base.join("proj");
+    let skills = base.join("skills");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&skills).unwrap();
+    let outside = skills.join("notes.txt");
+    std::fs::write(&outside, "外部内容\n第二行\n").unwrap();
+
+    // 项目里的文件照旧可编辑;项目外的走只读
+    std::fs::write(project.join("in.txt"), "x").unwrap();
+    let inside = crate::workbench_area::local_document_source(
+        "p1".into(),
+        project.clone(),
+        project.join("in.txt"),
+    );
+    assert!(!inside.is_external());
+    let source =
+        crate::workbench_area::local_document_source("p1".into(), project.clone(), outside.clone());
+    assert!(source.is_external(), "项目外的文件按只读打开");
+
+    let mut slot = None;
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let viewer = cx.new(|cx| FileViewer::new_document(source, None, window, cx));
+        slot = Some(viewer.clone());
+        gpui_component::Root::new(viewer, window, cx)
+    });
+    let viewer = slot.unwrap();
+    for _ in 0..20 {
+        vcx.run_until_parked();
+        let _ = vcx.refresh();
+        vcx.run_until_parked();
+        if viewer.read_with(vcx, |v, _| !v.doc.loading() && v.editor.is_some()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let _ = vcx.refresh();
+    vcx.run_until_parked();
+    let (error, content, read_only) = viewer.read_with(vcx, |v, _| {
+        (
+            v.doc.error().map(str::to_string),
+            v.doc.result().map(|r| r.content.clone()),
+            v.doc.read_only(),
+        )
+    });
+    assert_eq!(error, None, "不再报「不在项目根目录内」");
+    assert_eq!(content.as_deref(), Some("外部内容\n第二行\n"));
+    assert!(read_only);
+    assert!(
+        vcx.debug_bounds("file-viewer-external").is_some(),
+        "工具栏画了「只读」徽标"
+    );
+
+    // 改了也存不回去
+    let editor = viewer
+        .read_with(vcx, |v, _| v.editor.clone())
+        .expect("编辑器建好了");
+    vcx.update(|window, cx| {
+        editor.update(cx, |state, cx| state.set_value("被改掉了", window, cx));
+    });
+    viewer.update(vcx, |v, cx| v.save(cx));
+    vcx.run_until_parked();
+    assert!(!viewer.read_with(vcx, |v, _| v.doc.is_saving()));
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "外部内容\n第二行\n",
+        "盘上原样"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// 回归测试：文件查看器工具栏与左栏「项目」栏头并排在标题栏下缘，高度必须严格等于
 /// `ui::PANEL_HEADER_H`（底边线齐平，不被内部按钮或字号撑高）。
 #[gpui::test]
@@ -225,6 +312,7 @@ fn 工具栏高度与左栏项目标题行一致(cx: &mut gpui::TestAppContext) 
         project_id: "p1".into(),
         project_root: dir.clone(),
         path: md_path,
+        external: false,
     };
 
     struct SideBySide {

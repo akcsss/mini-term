@@ -255,7 +255,8 @@ impl TabContent {
 struct DocumentTab {
     key: TabKey,
     title: String,
-    /// 悬停提示:diff 页签写完整路径 / 提交信息(标题装不下的那部分);文件页签没有。
+    /// 悬停提示:diff 页签写完整路径 / 提交信息(标题装不下的那部分);文件页签只有项目外
+    /// 只读打开的那种有(完整路径),项目里的没有。
     tip: Option<String>,
     content: TabContent,
     /// 本地文件的原样路径(`key` 里那份在 Windows 上是小写化的,不能拿来打开)。远程文件与
@@ -606,11 +607,7 @@ fn open_active_file_with(
             path,
         }
     } else {
-        DocumentSource::Local {
-            project_id: project.id.clone(),
-            project_root: PathBuf::from(&project.path),
-            path,
-        }
+        local_document_source(project.id.clone(), PathBuf::from(&project.path), path)
     };
 
     let Some(area) = global(cx) else {
@@ -619,6 +616,33 @@ fn open_active_file_with(
     area.update(cx, |area, cx| {
         area.open_document(source, highlight, take_focus, window, cx)
     });
+}
+
+/// 本地文档的来源:项目里的照常;项目外、盘上存在的文件(跟随链接后的真实路径)以它所在目录
+/// 为读盘围栏、只读打开 —— GUI 会话里 agent 读过的 `~/.claude/...`、`~/.agents/skills/...`
+/// 之类,以前点开只得到一页「路径不在项目根目录内」。其余(不存在 / 不是文件)照旧,由文件页
+/// 报错。判定口径见 [`mt_project::fs::external_viewable_file`]。
+pub fn local_document_source(
+    project_id: String,
+    project_root: PathBuf,
+    path: PathBuf,
+) -> DocumentSource {
+    match mt_project::fs::external_viewable_file(&project_root, &path) {
+        Some(real) => DocumentSource::Local {
+            project_id,
+            project_root: real
+                .parent()
+                .map_or_else(|| real.clone(), Path::to_path_buf),
+            path: real,
+            external: true,
+        },
+        None => DocumentSource::Local {
+            project_id,
+            project_root,
+            path,
+            external: false,
+        },
+    }
 }
 
 /// 文件页内 Markdown 链接指向的本地文件:来源身份(项目 / 连接)沿用当前页签的,
@@ -1083,10 +1107,19 @@ impl WorkbenchArea {
     ) {
         let project_id = source.project_id().to_string();
         let key = TabKey::Document(DocumentKey::from_source(&source));
+        // 项目外的文件不记「最近打开」:那张表是给快速打开在项目文件里排序用的
         let local_path = match &source {
-            DocumentSource::Local { path, .. } => Some(path.clone()),
-            DocumentSource::Remote { .. } => None,
+            DocumentSource::Local {
+                path,
+                external: false,
+                ..
+            } => Some(path.clone()),
+            DocumentSource::Local { .. } | DocumentSource::Remote { .. } => None,
         };
+        // 项目外的文件:页签悬停给完整路径(标题只有文件名,看不出它不在项目里)
+        let tip = source
+            .is_external()
+            .then(|| source.path().display().to_string());
         // 换页后 render 那次激活也要静默(见 `quiet_page`);正常打开清掉上一趟留的
         self.quiet_page = (!take_focus).then(|| key.clone());
         // 明确要看某个文件(快速打开、搜索结果、Git 更改列表的「打开文件」……):Git diff 吸附栏
@@ -1127,7 +1160,7 @@ impl WorkbenchArea {
             DocumentTab {
                 key: key.clone(),
                 title,
-                tip: None,
+                tip,
                 content: content.clone(),
                 local_path,
             },
@@ -1895,10 +1928,12 @@ impl WorkbenchArea {
                     &probe_root,
                     &path.to_string_lossy(),
                 ),
-                None => Ok(mt_project::fs::is_viewable_file(
-                    Path::new(&probe_root),
-                    path,
-                )),
+                // 项目外只读打开过的文件也能重开(见 [`local_document_source`])
+                None => Ok(
+                    mt_project::fs::is_viewable_file(Path::new(&probe_root), path)
+                        || mt_project::fs::external_viewable_file(Path::new(&probe_root), path)
+                            .is_some(),
+                ),
             })
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1947,11 +1982,7 @@ impl WorkbenchArea {
                 project_root: root,
                 path: found.path,
             },
-            None => DocumentSource::Local {
-                project_id: project_id.to_string(),
-                project_root: PathBuf::from(root),
-                path: found.path,
-            },
+            None => local_document_source(project_id.to_string(), PathBuf::from(root), found.path),
         };
         let key = TabKey::Document(DocumentKey::from_source(&source));
         let already_open = self
@@ -2196,16 +2227,24 @@ impl WorkbenchArea {
         // 文件页签多一组「在文件树中定位」(VS Code 页签菜单的 Reveal in Explorer View 同位:
         // 关闭那几项之后另起一组)。diff 页签对的是提交 / 改动,不是树上的一个文件,不给
         if let Some(TabContent::File(document)) = self.tab_content(project_id, key) {
-            let (path, local, line) = {
+            let (path, local, external, line) = {
                 let document = document.read(cx);
                 (
                     document.source().path().to_path_buf(),
                     matches!(document.source(), DocumentSource::Local { .. }),
+                    document.source().is_external(),
                     document.cursor_line(cx),
                 )
             };
-            entries.push(menu::separator());
-            {
+            // 「用 {编辑器} 打开」:与文件树行菜单同一项,多带上光标所在行。只给本地 / WSL
+            // (SSH 远程的文件不在本机上),设置里没配外部编辑器时不画
+            let editor =
+                crate::fs_ops::configured_editor(self.store.read(cx).config()).filter(|_| local);
+            // 项目外只读打开的文件不在文件树里,不给「在文件树中定位」(整组都空就连分隔线也不画)
+            if !external || editor.is_some() {
+                entries.push(menu::separator());
+            }
+            if !external {
                 let (project_id, path) = (project_id.to_string(), path.clone());
                 entries.push(menu::item(
                     t("fileViewer", "revealInFileTree"),
@@ -2214,10 +2253,7 @@ impl WorkbenchArea {
                     },
                 ));
             }
-            // 「用 {编辑器} 打开」:与文件树行菜单同一项,多带上光标所在行。只给本地 / WSL
-            // (SSH 远程的文件不在本机上),设置里没配外部编辑器时不画
-            let editor = crate::fs_ops::configured_editor(self.store.read(cx).config());
-            if local && let Some(editor) = editor {
+            if let Some(editor) = editor {
                 let label = tr!(
                     "fileTree",
                     "header.openWithEditor",
@@ -3415,6 +3451,7 @@ mod tests {
                 project_id: "p1".into(),
                 project_root: root_dir.clone(),
                 path,
+                external: false,
             };
             visual_cx.update(|window, cx| {
                 workbench_area.update(cx, |area, cx| {
@@ -3584,6 +3621,7 @@ mod tests {
             project_id: "p1".into(),
             project_root: root_dir.clone(),
             path,
+            external: false,
         };
         visual_cx.update(|window, cx| {
             workbench_area.update(cx, |area, cx| {

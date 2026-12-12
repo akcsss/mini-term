@@ -174,8 +174,12 @@ use view_motion::{seg_tween, strip_tween};
 pub enum DocumentSource {
     Local {
         project_id: String,
+        /// 读写的围栏:项目根;项目外的文件([`Self::Local::external`])是它所在的目录。
         project_root: PathBuf,
         path: PathBuf,
+        /// 项目外的本地文件(GUI 会话里 agent 读过的 `~/.claude/...` 之类,见
+        /// [`crate::workbench_area::local_document_source`]):只读打开,不进文件树、不记「最近打开」。
+        external: bool,
     },
     Remote {
         project_id: String,
@@ -212,6 +216,11 @@ impl DocumentSource {
 
     fn is_remote(&self) -> bool {
         matches!(self, Self::Remote { .. })
+    }
+
+    /// 项目外的本地文件(只读打开)。
+    pub fn is_external(&self) -> bool {
+        matches!(self, Self::Local { external: true, .. })
     }
 }
 
@@ -409,6 +418,26 @@ fn encoding_badge(encoding: TextEncoding) -> Option<gpui::Stateful<gpui::Div>> {
             .tip(tip)
             .child(label),
     )
+}
+
+/// 项目外的文件(见 `DocumentSource::Local::external`)在文件名后面画的「只读」徽标,
+/// 与解码有损的那枚同一个样子,悬停说明原因。
+fn external_read_only_badge() -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("file-viewer-external")
+        .debug_selector(|| "file-viewer-external".into())
+        .flex_none()
+        .h(px(20.0))
+        .flex()
+        .items_center()
+        .px(px(6.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(ui::border_default())
+        .text_size(ui::font_px(11.0))
+        .text_color(ui::color_warning())
+        .tip(t("fileViewer", "externalReadOnly").to_string())
+        .child(t("fileViewer", "lossyBadge").to_string())
 }
 
 /// 工具栏上的描边小按钮(「用浏览器打开」「使用默认工具打开」),点击由调用方挂。
@@ -617,6 +646,7 @@ impl FileViewer {
 
         let project_root = source.project_root_path();
         let path = source.path().to_path_buf();
+        let read_only = source.is_external();
         let mut this = Self {
             source,
             project_root,
@@ -624,7 +654,7 @@ impl FileViewer {
             highlight,
             pending_reveal: None,
             reveal_scheduled: false,
-            doc: DocumentSession::new(),
+            doc: DocumentSession::new().with_source_read_only(read_only),
             size_limit: mt_project::fs::MAX_FILE_VIEW_SIZE,
             editor: None,
             indent_style: indent_guides::IndentStyle::default(),
@@ -1693,11 +1723,15 @@ impl FileViewer {
             && can_edit(self.is_img(), self.doc.result());
         let dirty = self.doc.is_dirty();
         let saving = self.doc.is_saving();
+        let external = self.doc.source_read_only();
         let badge = self
             .doc
             .result()
             .filter(|result| !result.is_binary && !result.too_large)
+            // 项目外的文件另有一枚「只读」,解码有损的那枚不再重复画(编码名照画)
+            .filter(|result| !external || result.encoding.writable())
             .and_then(|result| encoding_badge(result.encoding));
+        let external_badge = external.then(external_read_only_badge);
 
         div()
             .id("file-viewer-toolbar")
@@ -1743,6 +1777,7 @@ impl FileViewer {
                     })
                     // 编码徽标:非 UTF-8 才有(GB18030 / UTF-16 LE / 只读)
                     .children(badge)
+                    .children(external_badge)
                     .child(
                         div()
                             .min_w(px(0.0))
