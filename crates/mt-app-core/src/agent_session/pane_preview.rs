@@ -154,10 +154,7 @@ pub enum PreviewEntry {
         active_label: Option<String>,
     },
     /// 思考中/思考片段（仅在本回合尚无工具与正文时出现）。
-    ThinkingSnippet {
-        text: Option<String>,
-        live: bool,
-    },
+    ThinkingSnippet { text: Option<String>, live: bool },
     /// 左对齐助手正文摘要（已去除原始 Markdown 符号噪声）。
     AssistantProse { text: String, streaming: bool },
 }
@@ -188,10 +185,7 @@ impl AgentPanePreviewSnapshot {
 
 /// 从 `AgentThreadState` 构建微缩对话画布快照。`now_ms` 为当前 UNIX 毫秒时间戳，
 /// 用于实时计算进行中回合耗时与限流重试倒计时。
-pub fn build_agent_pane_preview(
-    state: &AgentThreadState,
-    now_ms: i64,
-) -> AgentPanePreviewSnapshot {
+pub fn build_agent_pane_preview(state: &AgentThreadState, now_ms: i64) -> AgentPanePreviewSnapshot {
     let last_turn = state.turns.last();
     let last_turn_status = last_turn.map(|t| t.status);
     let turn_elapsed_ms = last_turn.and_then(|t| turn_elapsed(t, now_ms));
@@ -426,7 +420,10 @@ fn is_live_thinking_latest(turn: &AgentTurn) -> bool {
         .rev()
         .find(|item| {
             item.subagent_parent().is_none()
-                && !matches!(item, TimelineItem::UserMessage { .. } | TimelineItem::SystemNotice { .. })
+                && !matches!(
+                    item,
+                    TimelineItem::UserMessage { .. } | TimelineItem::SystemNotice { .. }
+                )
         })
         .is_some_and(|item| {
             matches!(
@@ -1052,8 +1049,14 @@ mod tests {
     #[test]
     fn 宽字符截断按视觉列宽且不破坏中文边界() {
         // 每个汉字 2 列，5 个汉字 = 10 列
-        assert_eq!(clean_snippet("一二三四五", 10).as_deref(), Some("一二三四五"));
-        assert_eq!(clean_snippet("一二三四五六", 10).as_deref(), Some("一二三四五…"));
+        assert_eq!(
+            clean_snippet("一二三四五", 10).as_deref(),
+            Some("一二三四五")
+        );
+        assert_eq!(
+            clean_snippet("一二三四五六", 10).as_deref(),
+            Some("一二三四五…")
+        );
         assert_eq!(clean_snippet("   \n\t  ", 10), None);
     }
 
@@ -1133,7 +1136,11 @@ mod tests {
         ));
         assert!(matches!(
             &snap.entries[2],
-            PreviewEntry::ToolStep { category: ToolCategory::Shell, status: ToolStatus::Running, .. }
+            PreviewEntry::ToolStep {
+                category: ToolCategory::Shell,
+                status: ToolStatus::Running,
+                ..
+            }
         ));
         assert!(matches!(
             snap.footer,
@@ -1153,21 +1160,23 @@ mod tests {
             message: "old err".into(),
             auth_required: false,
         });
-        state.pending_interactions.push(PendingInteraction::ToolApproval {
-            request_id: "r1".into(),
-            tool_use_id: None,
-            tool_name: "Bash".into(),
-            title: "Run command".into(),
-            detail: ApprovalDetail::Command {
-                command: "git push origin main".into(),
-                cwd: None,
-                reason: None,
-            },
-            suggestions: Vec::new(),
-            decision_reason: None,
-            blocked_path: None,
-            available_decisions: Vec::new(),
-        });
+        state
+            .pending_interactions
+            .push(PendingInteraction::ToolApproval {
+                request_id: "r1".into(),
+                tool_use_id: None,
+                tool_name: "Bash".into(),
+                title: "Run command".into(),
+                detail: ApprovalDetail::Command {
+                    command: "git push origin main".into(),
+                    cwd: None,
+                    reason: None,
+                },
+                suggestions: Vec::new(),
+                decision_reason: None,
+                blocked_path: None,
+                available_decisions: Vec::new(),
+            });
 
         let snap = build_agent_pane_preview(&state, 2_000);
         assert!(snap.footer.is_attention());
@@ -1197,10 +1206,38 @@ mod tests {
                     attachments: Vec::new(),
                     reply_to: None,
                 },
-                tool_call("c1", ToolCategory::Read, "Read", "a.rs", "", ToolStatus::Completed),
-                tool_call("c2", ToolCategory::Read, "Read", "b.rs", "", ToolStatus::Completed),
-                tool_call("c3", ToolCategory::Edit, "Edit", "c.rs", "", ToolStatus::Completed),
-                tool_call("c4", ToolCategory::Shell, "Bash", "cargo test", "", ToolStatus::Running),
+                tool_call(
+                    "c1",
+                    ToolCategory::Read,
+                    "Read",
+                    "a.rs",
+                    "",
+                    ToolStatus::Completed,
+                ),
+                tool_call(
+                    "c2",
+                    ToolCategory::Read,
+                    "Read",
+                    "b.rs",
+                    "",
+                    ToolStatus::Completed,
+                ),
+                tool_call(
+                    "c3",
+                    ToolCategory::Edit,
+                    "Edit",
+                    "c.rs",
+                    "",
+                    ToolStatus::Completed,
+                ),
+                tool_call(
+                    "c4",
+                    ToolCategory::Shell,
+                    "Bash",
+                    "cargo test",
+                    "",
+                    ToolStatus::Running,
+                ),
             ],
             ..Default::default()
         });
@@ -1208,7 +1245,10 @@ mod tests {
         let snap = build_agent_pane_preview(&state, 3_000);
         // UserBubble + ToolRunSummary(前2个Read) + ToolStep(c3) + ToolStep(c4)
         assert_eq!(snap.entries.len(), 4);
-        assert!(matches!(snap.entries[1], PreviewEntry::ToolRunSummary { .. }));
+        assert!(matches!(
+            snap.entries[1],
+            PreviewEntry::ToolRunSummary { .. }
+        ));
         assert!(matches!(snap.entries[2], PreviewEntry::ToolStep { .. }));
         assert!(matches!(snap.entries[3], PreviewEntry::ToolStep { .. }));
     }
@@ -1291,7 +1331,10 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(snap.entries[1], PreviewEntry::ToolRunSummary { .. }));
+        assert!(matches!(
+            snap.entries[1],
+            PreviewEntry::ToolRunSummary { .. }
+        ));
         assert!(matches!(
             &snap.entries[2],
             PreviewEntry::AssistantProse { text, streaming: false } if text.contains("微缩对话画布")
@@ -1348,16 +1391,18 @@ mod tests {
         ));
 
         // 提问交互卡
-        state.pending_interactions.push(PendingInteraction::UserQuestion {
-            request_id: "q1".into(),
-            tool_use_id: None,
-            questions: vec![InteractiveQuestion {
-                key: "k1".into(),
-                header: "方案".into(),
-                question: "选方案 A 还是 B？".into(),
-                ..Default::default()
-            }],
-        });
+        state
+            .pending_interactions
+            .push(PendingInteraction::UserQuestion {
+                request_id: "q1".into(),
+                tool_use_id: None,
+                questions: vec![InteractiveQuestion {
+                    key: "k1".into(),
+                    header: "方案".into(),
+                    question: "选方案 A 还是 B？".into(),
+                    ..Default::default()
+                }],
+            });
         let snap3 = build_agent_pane_preview(&state, 2_000);
         assert!(matches!(
             snap3.footer,

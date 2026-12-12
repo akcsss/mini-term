@@ -643,9 +643,7 @@ pub fn parse_px_length(input: &str) -> Result<f32> {
         .or_else(|| s.strip_suffix("PX"))
         .unwrap_or(s)
         .trim();
-    let value: f32 = num
-        .parse()
-        .map_err(|_| anyhow!("非法像素长度: {input}"))?;
+    let value: f32 = num.parse().map_err(|_| anyhow!("非法像素长度: {input}"))?;
     if !value.is_finite() || value < 0.0 {
         bail!("像素长度必须为非负有限数: {input}");
     }
@@ -659,7 +657,9 @@ fn color_or(input: &str, fallback: Hsla) -> Hsla {
 
 /// 解析可选色值。
 fn opt_color(input: &Option<String>) -> Option<Hsla> {
-    input.as_deref().and_then(|s| parse_color(s).ok().map(Into::into))
+    input
+        .as_deref()
+        .and_then(|s| parse_color(s).ok().map(Into::into))
 }
 
 /// 纱罩层色值：若作者给了不透明色（`a >= 0.999`）则自动乘 `default_dim`，若自带透明度则原样使用。

@@ -33,11 +33,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Entity,
-    FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString, Size,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, anchored, canvas, deferred,
-    div, point, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Entity, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement,
+    Styled, Subscription, Task, Window, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};

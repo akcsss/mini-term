@@ -1382,11 +1382,20 @@ mod tests {
         let over = zoom_rect(1.076, click, target);
         assert!(close(over.size.width, target.size.width * 1.076));
         assert!(close(over.size.height, target.size.height * 1.076));
-        assert!(close(over.size.width / over.size.height, 2.0), "过冲宽高比不变");
+        assert!(
+            close(over.size.width / over.size.height, 2.0),
+            "过冲宽高比不变"
+        );
         // 极端越界钳在 +12% 上限
         let capped = zoom_rect(2.0, click, target);
-        assert!(close(capped.size.width, target.size.width * 1.12), "越界钳在上限");
-        assert!(close(capped.size.height, target.size.height * 1.12), "越界钳在上限");
+        assert!(
+            close(capped.size.width, target.size.width * 1.12),
+            "越界钳在上限"
+        );
+        assert!(
+            close(capped.size.height, target.size.height * 1.12),
+            "越界钳在上限"
+        );
         let mid = zoom_rect(0.5, click, target);
         assert!(close(mid.size.width / mid.size.height, 2.0), "宽高比不变");
         let center = point(

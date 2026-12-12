@@ -2984,7 +2984,8 @@ fn render_subagent_event_row(
                     .text_size(typo.body_size())
                     .text_color(tokens.text_body)
                     .child({
-                        let truncated = SharedString::from(truncate_display(&sub.output_preview, 4000));
+                        let truncated =
+                            SharedString::from(truncate_display(&sub.output_preview, 4000));
                         let (tv, min_h) = cached_text_view(
                             SharedString::from(format!("sub-result-{}", sub.id)),
                             &truncated,

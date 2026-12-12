@@ -1071,8 +1071,7 @@ impl AgyAcpPool {
                         "cancelled" | "canceled" => TurnOutcome::Interrupted,
                         _ => TurnOutcome::Completed,
                     };
-                    let compaction_events =
-                        finish_compaction(outcome == TurnOutcome::Completed);
+                    let compaction_events = finish_compaction(outcome == TurnOutcome::Completed);
                     if let Some(usage) = val.get("usage") {
                         for ev in parse_acp_prompt_result_usage(usage) {
                             proc_bg.emit_to(&sid_bg, ev);

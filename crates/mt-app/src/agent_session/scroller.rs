@@ -654,9 +654,7 @@ impl ChatScrollerState {
     /// 是否已经贴在真实最底，供 macOS 弹性回弹判边缘。
     fn is_at_bottom_edge(&self) -> bool {
         self.list_state.is_following_tail()
-            || self
-                .real_distance_from_bottom()
-                .is_some_and(|d| d <= 0.5)
+            || self.real_distance_from_bottom().is_some_and(|d| d <= 0.5)
     }
 
     /// 每次滚动之后：仅当最后一行真实底边进入视口且离底 ≤4px、朝末尾靠近时重新跟随。

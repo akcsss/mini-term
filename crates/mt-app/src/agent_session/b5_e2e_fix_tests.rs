@@ -899,7 +899,9 @@ fn 两个gui会话切换时不得闪现顶部内容(cx: &mut gpui::TestAppContex
             let sc = v.scroller_state.read(cx);
             let list = sc.list_state();
             let top = list.logical_scroll_top();
-            let b0 = list.bounds_for_item(0).map(|r| (f32::from(r.top()), f32::from(r.size.height)));
+            let b0 = list
+                .bounds_for_item(0)
+                .map(|r| (f32::from(r.top()), f32::from(r.size.height)));
             let last_ix = list.item_count().saturating_sub(1);
             let blast = list
                 .bounds_for_item(last_ix)
@@ -948,12 +950,8 @@ fn 两个gui会话切换时不得闪现顶部内容(cx: &mut gpui::TestAppContex
                 .active_layout()
                 .unwrap()
                 .clone();
-            let pane_c = mt_app_core::tree::PaneState::new_agent(
-                c.clone(),
-                Some("claude"),
-                "C",
-                None,
-            );
+            let pane_c =
+                mt_app_core::tree::PaneState::new_agent(c.clone(), Some("claude"), "C", None);
             if let mt_app_core::tree::SplitNode::Leaf { panes, .. } = &mut layout {
                 panes.push(pane_c);
             }
@@ -967,8 +965,14 @@ fn 两个gui会话切换时不得闪现顶部内容(cx: &mut gpui::TestAppContex
 
     let before_a = snap_scroll(vcx, &view_a);
     let before_b = snap_scroll(vcx, &view_b);
-    assert!(before_a.0 > 0 && before_a.4.is_none(), "A 切走前应停在底部：{before_a:?}");
-    assert!(before_b.0 > 0 && before_b.4.is_none(), "B 当前应停在底部：{before_b:?}");
+    assert!(
+        before_a.0 > 0 && before_a.4.is_none(),
+        "A 切走前应停在底部：{before_a:?}"
+    );
+    assert!(
+        before_b.0 > 0 && before_b.4.is_none(),
+        "B 当前应停在底部：{before_b:?}"
+    );
     assert!(
         view_a.read_with(&*vcx, |v, _| v.markdown_cache.len()) > 0,
         "A 应已将渲染过的 Markdown 正文保活进视图级缓存"
@@ -1088,12 +1092,21 @@ fn 两个gui会话切换时不得闪现顶部内容(cx: &mut gpui::TestAppContex
     draw_only(vcx);
     let sa_mid_f1 = snap_scroll(vcx, &view_a);
     assert_eq!(sa_mid_f1.0, 5, "非贴底切回首帧不应闪到顶部：{sa_mid_f1:?}");
-    assert!(!sa_mid_f1.3, "非贴底切回首帧不应被误重接跟随：{sa_mid_f1:?}");
+    assert!(
+        !sa_mid_f1.3,
+        "非贴底切回首帧不应被误重接跟随：{sa_mid_f1:?}"
+    );
     vcx.run_until_parked();
     draw_once(vcx);
     let sa_mid_settled = snap_scroll(vcx, &view_a);
-    assert_eq!(sa_mid_settled.0, 5, "非贴底切回稳态应保留原阅读行：{sa_mid_settled:?}");
-    assert!(!sa_mid_settled.3, "非贴底切回稳态应继续保持非跟随：{sa_mid_settled:?}");
+    assert_eq!(
+        sa_mid_settled.0, 5,
+        "非贴底切回稳态应保留原阅读行：{sa_mid_settled:?}"
+    );
+    assert!(
+        !sa_mid_settled.3,
+        "非贴底切回稳态应继续保持非跟随：{sa_mid_settled:?}"
+    );
 
     // 场景 5：后台隐藏期间 B 收到一条新的 >4KB 回复，再切回 B 时首帧不得闪顶
     finished_turn(&mgr, &b, "B-后台新问题", &long_answer("B-后台", 4));
@@ -1251,9 +1264,7 @@ fn 时间线向上滚轮不跳块不撞墙且尾部更新不跳底(cx: &mut gpui
         for _ in 0..3 {
             draw(vc);
         }
-        let after = v.read_with(&*vc, |v, cx| {
-            v.scroller_state.read(cx).logical_scroll_top()
-        });
+        let after = v.read_with(&*vc, |v, cx| v.scroller_state.read(cx).logical_scroll_top());
         assert!(
             (19..=22).contains(&after.item_ix),
             "top_premeasured={top_premeasured}: 从 (23, 450px) 向上滚 600px 应落在相邻的 item 20 附近，绝不跳到顶部或卡死在 23：{after:?}"
@@ -1294,7 +1305,8 @@ fn 时间线向上滚轮不跳块不撞墙且尾部更新不跳底(cx: &mut gpui
         assert!(!follow, "拖到顶部应脱离贴底跟随");
 
         // 拖到 50% -> 落入中部历史行
-        let cur_max = f32::from(handle.content_size().height - handle.viewport_bounds().size.height);
+        let cur_max =
+            f32::from(handle.content_size().height - handle.viewport_bounds().size.height);
         vc.update(|_, cx| {
             handle.start_drag();
             handle.set_offset(gpui::point(px(0.0), px(-(cur_max * 0.5))));
@@ -1302,16 +1314,15 @@ fn 时间线向上滚轮不跳块不撞墙且尾部更新不跳底(cx: &mut gpui
             v.update(cx, |_, cx| cx.notify());
         });
         draw(vc);
-        let mid = v.read_with(&*vc, |v, cx| {
-            v.scroller_state.read(cx).logical_scroll_top()
-        });
+        let mid = v.read_with(&*vc, |v, cx| v.scroller_state.read(cx).logical_scroll_top());
         assert!(
             (4..=20).contains(&mid.item_ix),
             "拖滚动条到 50% 应落入中部历史行：{mid:?}"
         );
 
         // 拖到 100% -> 恢复贴底跟随
-        let cur_max = f32::from(handle.content_size().height - handle.viewport_bounds().size.height);
+        let cur_max =
+            f32::from(handle.content_size().height - handle.viewport_bounds().size.height);
         vc.update(|_, cx| {
             handle.start_drag();
             handle.set_offset(gpui::point(px(0.0), px(-cur_max)));

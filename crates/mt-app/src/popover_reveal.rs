@@ -542,11 +542,7 @@ impl Element for RevealFrame {
         } else {
             None
         };
-        let origin_y = if self.from_bottom {
-            target.height
-        } else {
-            0.0
-        };
+        let origin_y = if self.from_bottom { target.height } else { 0.0 };
         let (dx, dy) = crate::overlay_motion::reveal_content_shift(
             self.state.progress,
             target,
@@ -556,17 +552,23 @@ impl Element for RevealFrame {
         let content_shift = point(px(dx), px(dy));
         let has_shift = dx.abs() > 1e-3 || dy.abs() > 1e-3;
         let edge_alpha = crate::overlay_motion::reveal_edge_opacity(self.state.progress);
-        crate::overlay_motion::with_opacity_prepaint(edge_alpha, frame, window, cx, |window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                if has_shift {
-                    window.with_element_offset(content_shift, |window| {
+        crate::overlay_motion::with_opacity_prepaint(
+            edge_alpha,
+            frame,
+            window,
+            cx,
+            |window, cx| {
+                window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                    if has_shift {
+                        window.with_element_offset(content_shift, |window| {
+                            self.child.prepaint(window, cx);
+                        });
+                    } else {
                         self.child.prepaint(window, cx);
-                    });
-                } else {
-                    self.child.prepaint(window, cx);
-                }
-            });
-        });
+                    }
+                });
+            },
+        );
         if !self.state.open && (occlude || self.chrome.is_none()) {
             hitbox = Some(window.insert_hitbox(frame, HitboxBehavior::BlockMouse));
         }
@@ -594,9 +596,15 @@ impl Element for RevealFrame {
         let edge_alpha = crate::overlay_motion::reveal_edge_opacity(self.state.progress);
         let Some(chrome) = self.chrome else {
             let child = &mut self.child;
-            crate::overlay_motion::with_opacity_paint(edge_alpha, frame, window, cx, |window, cx| {
-                window.with_content_mask(Some(mask), |window| child.paint(window, cx));
-            });
+            crate::overlay_motion::with_opacity_paint(
+                edge_alpha,
+                frame,
+                window,
+                cx,
+                |window, cx| {
+                    window.with_content_mask(Some(mask), |window| child.paint(window, cx));
+                },
+            );
             return;
         };
         let hovered = chrome.hover_dependent()

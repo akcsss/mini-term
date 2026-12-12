@@ -31,9 +31,7 @@ use gpui::{
 use mt_ui::icons::vector::{Geom, Ink, Shape, VectorIcon};
 use mt_ui::icons::{StatusDot, StatusKind};
 use mt_ui::rgb8;
-use mt_ui::theme_bridge::{
-    AppliedThemePack, ChatThemePack, ThemeSlot, ThemeSurfaceStyle,
-};
+use mt_ui::theme_bridge::{AppliedThemePack, ChatThemePack, ThemeSlot, ThemeSurfaceStyle};
 use mt_ui::wave::WaveExt as _;
 
 use crate::tree::StatusLight;
@@ -1146,12 +1144,11 @@ pub fn font_size_slider(
                 .items_center()
                 .cursor_pointer()
                 .wave_rounded(px(2.0))
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(6.0))
-                        .bg(if filled { accent() } else { border_strong() }),
-                )
+                .child(div().w_full().h(px(6.0)).bg(if filled {
+                    accent()
+                } else {
+                    border_strong()
+                }))
                 .on_click(move |_, window, cx| cb_click(step, window, cx))
                 // 按住左键划过 = 连续拖动(等价于 range 的拖拽)
                 .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
@@ -1522,7 +1519,11 @@ mod tests {
         }
 
         impl Render for WaveHost {
-            fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
                 let hits_btn = self.hits.clone();
                 let hits_box = self.hits.clone();
                 let wb = self.wave_bounds.clone();
@@ -1541,12 +1542,9 @@ mod tests {
                             .wave_rounded(px(4.0))
                             .on_click(move |_, _, _| hits_btn.borrow_mut().push("wave-btn"))
                             .child(
-                                canvas(
-                                    move |bounds, _, _| wb.set(Some(bounds)),
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
+                                canvas(move |bounds, _, _| wb.set(Some(bounds)), |_, _, _, _| {})
+                                    .absolute()
+                                    .inset_0(),
                             )
                             .child("Click"),
                     )
@@ -1556,12 +1554,9 @@ mod tests {
                             .w(px(120.0))
                             .h(px(32.0))
                             .child(
-                                canvas(
-                                    move |bounds, _, _| pb.set(Some(bounds)),
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
+                                canvas(move |bounds, _, _| pb.set(Some(bounds)), |_, _, _, _| {})
+                                    .absolute()
+                                    .inset_0(),
                             )
                             .child("Click"),
                     )

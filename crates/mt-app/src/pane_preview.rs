@@ -408,7 +408,10 @@ fn render_agent_header(
     let driver = snap.driver.label();
     let model = format_agent_header_model(driver, snap.model_label.as_deref());
     let model_has_driver = model
-        .map(|m| m.to_ascii_lowercase().starts_with(&driver.to_ascii_lowercase()))
+        .map(|m| {
+            m.to_ascii_lowercase()
+                .starts_with(&driver.to_ascii_lowercase())
+        })
         .unwrap_or(false);
 
     let (status_text, status_color) = if snap.footer.is_attention() {
@@ -628,9 +631,21 @@ fn render_agent_entries(
         .min_h(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(if density == PreviewDensity::Full { 5.5 } else { 4.0 }))
-        .px(px(if density == PreviewDensity::Full { 10.0 } else { 7.0 }))
-        .py(px(if density == PreviewDensity::Full { 7.0 } else { 5.0 }))
+        .gap(px(if density == PreviewDensity::Full {
+            5.5
+        } else {
+            4.0
+        }))
+        .px(px(if density == PreviewDensity::Full {
+            10.0
+        } else {
+            7.0
+        }))
+        .py(px(if density == PreviewDensity::Full {
+            7.0
+        } else {
+            5.0
+        }))
         .overflow_hidden();
 
     match density {
@@ -726,11 +741,7 @@ fn render_agent_entry(
                         if *image_count == 1 {
                             t("agentSession", "railImageMessage").to_string()
                         } else {
-                            format!(
-                                "{} ×{}",
-                                t("agentSession", "railImageMessage"),
-                                image_count
-                            )
+                            format!("{} ×{}", t("agentSession", "railImageMessage"), image_count)
                         },
                     )
                 } else if *image_count > 0 {
@@ -815,10 +826,9 @@ fn render_agent_entry(
                     ui::with_alpha(ui::color_attention(), 0.45),
                     ui::color_attention(),
                 ),
-                ToolStatus::Failed | ToolStatus::Denied => (
-                    ui::with_alpha(ui::color_error(), 0.35),
-                    tokens.error_icon,
-                ),
+                ToolStatus::Failed | ToolStatus::Denied => {
+                    (ui::with_alpha(ui::color_error(), 0.35), tokens.error_icon)
+                }
                 ToolStatus::Completed | ToolStatus::Interrupted => {
                     (tokens.border_soft, tokens.text_muted)
                 }
@@ -987,17 +997,15 @@ fn render_agent_entry(
                 .gap(px(5.0))
                 .px(px(2.0))
                 .min_w(px(0.0))
-                .child(
-                    div().pt(px(1.5)).child(icon(
-                        ICON_BRAIN,
-                        10.5,
-                        if *live {
-                            ui::color_ai_working()
-                        } else {
-                            tokens.text_subtle
-                        },
-                    )),
-                )
+                .child(div().pt(px(1.5)).child(icon(
+                    ICON_BRAIN,
+                    10.5,
+                    if *live {
+                        ui::color_ai_working()
+                    } else {
+                        tokens.text_subtle
+                    },
+                )))
                 .child(
                     div()
                         .flex_1()
@@ -1069,7 +1077,12 @@ fn format_retry_banner_text(
         .unwrap_or_else(|| t("agentSession", "retryKindRateLimited").to_string())
 }
 
-fn render_diff_chip(diff: PreviewDiffStats, tokens: ChatTokens, mono: &SharedString, show_files: bool) -> AnyElement {
+fn render_diff_chip(
+    diff: PreviewDiffStats,
+    tokens: ChatTokens,
+    mono: &SharedString,
+    show_files: bool,
+) -> AnyElement {
     let mut row = div()
         .flex()
         .flex_none()
@@ -1083,11 +1096,11 @@ fn render_diff_chip(diff: PreviewDiffStats, tokens: ChatTokens, mono: &SharedStr
         } else {
             "changedFilesCount"
         };
-        row = row.child(
-            div()
-                .text_color(tokens.text_muted)
-                .child(tr!("agentSession", key, count = diff.files)),
-        );
+        row = row.child(div().text_color(tokens.text_muted).child(tr!(
+            "agentSession",
+            key,
+            count = diff.files
+        )));
     }
     if diff.added > 0 {
         row = row.child(
@@ -1315,9 +1328,7 @@ fn render_agent_footer(
                         "turnFailedAfter",
                         duration = format_turn_elapsed(ms)
                     ),
-                    (Some(TurnStatus::Failed), None) => {
-                        t("agentSession", "turnFailed").to_string()
-                    }
+                    (Some(TurnStatus::Failed), None) => t("agentSession", "turnFailed").to_string(),
                     (Some(TurnStatus::Completed), None) => {
                         t("agentSession", "turnDone").to_string()
                     }
@@ -1365,7 +1376,11 @@ fn render_agent_footer(
 
     if snap.queued_count > 0 {
         let q_text = if snap.queue_paused {
-            tr!("agentSession", "queuePausedCount", count = snap.queued_count)
+            tr!(
+                "agentSession",
+                "queuePausedCount",
+                count = snap.queued_count
+            )
         } else {
             tr!("agentSession", "queuedCount", count = snap.queued_count)
         };
@@ -1718,30 +1733,27 @@ pub fn project_preview_card(
                         .child(project_path.to_string()),
                 ),
         )
-        .child(
-            div()
-                .p(px(BOARD_PAD))
-                .h(px(BOARD_HEIGHT))
-                .map(|el| match layout {
-                    Some(layout) => el.child(mini_node(layout, style, board_area)),
-                    None => el.child(
-                        div()
-                            .w(board_area.width)
-                            .h(board_area.height)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(3.0))
-                            .border_1()
-                            .border_dashed()
-                            .border_color(ui::border_subtle())
-                            .bg(ui::bg_terminal())
-                            .text_size(ui::font_px(11.0))
-                            .text_color(ui::text_muted())
-                            .child(t("projectList", "preview.neverOpened")),
-                    ),
-                }),
-        )
+        .child(div().p(px(BOARD_PAD)).h(px(BOARD_HEIGHT)).map(|el| {
+            match layout {
+                Some(layout) => el.child(mini_node(layout, style, board_area)),
+                None => el.child(
+                    div()
+                        .w(board_area.width)
+                        .h(board_area.height)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.0))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(ui::border_subtle())
+                        .bg(ui::bg_terminal())
+                        .text_size(ui::font_px(11.0))
+                        .text_color(ui::text_muted())
+                        .child(t("projectList", "preview.neverOpened")),
+                ),
+            }
+        }))
         .into_any_element()
 }
 

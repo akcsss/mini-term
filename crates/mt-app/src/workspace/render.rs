@@ -402,7 +402,8 @@ impl Workspace {
                         t("app", "activityBar.expand")
                     },
                     middle_visible,
-                    self.activity_bar_hover.label_progress("toggle-middle", window),
+                    self.activity_bar_hover
+                        .label_progress("toggle-middle", window),
                     Self::activity_bar_item_hover_listener("toggle-middle", cx),
                 )
                 // 全局 AI 状态徽标挂在这颗按钮上(中间栏承载项目列表)。
@@ -428,7 +429,8 @@ impl Workspace {
                     activity_bar::SESSIONS,
                     t("app", "activityBar.sessions"),
                     false,
-                    self.activity_bar_hover.label_progress("toggle-sessions", window),
+                    self.activity_bar_hover
+                        .label_progress("toggle-sessions", window),
                     Self::activity_bar_item_hover_listener("toggle-sessions", cx),
                 )
                 .on_click(cx.listener(|this, _event, _window, cx| {
@@ -460,7 +462,8 @@ impl Workspace {
                     activity_bar::TERMINALS,
                     t("app", "activityBar.terminals"),
                     false,
-                    self.activity_bar_hover.label_progress("toggle-terminals", window),
+                    self.activity_bar_hover
+                        .label_progress("toggle-terminals", window),
                     Self::activity_bar_item_hover_listener("toggle-terminals", cx),
                 )
                 .on_click(cx.listener(|this, _event, window, cx| {
@@ -481,7 +484,8 @@ impl Workspace {
                     activity_bar::STATS,
                     t("app", "activityBar.stats"),
                     false,
-                    self.activity_bar_hover.label_progress("toggle-usage", window),
+                    self.activity_bar_hover
+                        .label_progress("toggle-usage", window),
                     Self::activity_bar_item_hover_listener("toggle-usage", cx),
                 )
                 .on_click(cx.listener(|this, _event, window, cx| this.toggle_usage(window, cx))),
@@ -495,7 +499,8 @@ impl Workspace {
                     activity_bar::SETTINGS,
                     t("app", "activityBar.settings"),
                     false,
-                    self.activity_bar_hover.label_progress("open-settings", window),
+                    self.activity_bar_hover
+                        .label_progress("open-settings", window),
                     Self::activity_bar_item_hover_listener("open-settings", cx),
                 )
                 .on_click(cx.listener(|this, _event, window, cx| {
@@ -522,7 +527,8 @@ impl Workspace {
                     activity_bar::MOBILE,
                     t("app", "activityBar.mobile"),
                     false,
-                    self.activity_bar_hover.label_progress("open-mobile-relay", window),
+                    self.activity_bar_hover
+                        .label_progress("open-mobile-relay", window),
                     Self::activity_bar_item_hover_listener("open-mobile-relay", cx),
                 )
                 .on_click(cx.listener(|_this, _event, window, cx| {
@@ -555,7 +561,8 @@ impl Workspace {
                 activity_bar::update_button(
                     "open-update",
                     tip,
-                    self.activity_bar_hover.label_progress("open-update", window),
+                    self.activity_bar_hover
+                        .label_progress("open-update", window),
                     self.update_dot.clone(),
                     Self::activity_bar_item_hover_listener("open-update", cx),
                 )
@@ -570,7 +577,8 @@ impl Workspace {
                     activity_bar::done_button(
                         "jump-attention",
                         t("app", "titleBar.status.done"),
-                        self.activity_bar_hover.label_progress("jump-attention", window),
+                        self.activity_bar_hover
+                            .label_progress("jump-attention", window),
                         Self::activity_bar_item_hover_listener("jump-attention", cx),
                     )
                     .on_click(cx.listener(|this, _event, window, cx| {

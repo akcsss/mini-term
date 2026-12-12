@@ -167,7 +167,10 @@ impl SettingsView {
                                 .text_color(ui::text_primary())
                                 .child(t("settings", "shortcuts.chatRunningEnter")),
                         )
-                        .child(ui::desc_text(t("settings", "shortcuts.chatRunningEnterDesc"))),
+                        .child(ui::desc_text(t(
+                            "settings",
+                            "shortcuts.chatRunningEnterDesc",
+                        ))),
                 )
                 .child(send_mode_group),
         )

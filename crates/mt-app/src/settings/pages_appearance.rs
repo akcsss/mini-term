@@ -629,16 +629,13 @@ impl SettingsView {
                             .items_center()
                             .justify_between()
                             .child(mini_bar(28.0, card.text, 0.3))
-                            .child(
-                                div()
-                                    .size(px(6.0))
-                                    .rounded_full()
-                                    .bg(if card.chat_themed_accent {
-                                        card.accent
-                                    } else {
-                                        card.text
-                                    }),
-                            ),
+                            .child(div().size(px(6.0)).rounded_full().bg(
+                                if card.chat_themed_accent {
+                                    card.accent
+                                } else {
+                                    card.text
+                                },
+                            )),
                     ),
             );
 

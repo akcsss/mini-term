@@ -558,12 +558,14 @@ impl AgentSessionView {
         {
             let cache = markdown_cache.clone();
             let rows_ref = Rc::clone(&readiness_rows);
-            scroller_state.read(cx).set_item_measurement_readiness(move |ix, cx| {
-                rows_ref
-                    .borrow()
-                    .get(ix)
-                    .is_none_or(|row| cache.is_row_ready(row, cx))
-            });
+            scroller_state
+                .read(cx)
+                .set_item_measurement_readiness(move |ix, cx| {
+                    rows_ref
+                        .borrow()
+                        .get(ix)
+                        .is_none_or(|row| cache.is_row_ready(row, cx))
+                });
         }
 
         let mut subs = Vec::new();
@@ -5036,11 +5038,9 @@ impl AgentSessionView {
                                             el.cursor_pointer()
                                                 .hover(|s| s.opacity(0.9))
                                                 .wave_tint(px(7.0), tokens.primary_fg)
-                                                .on_click(
-                                                    cx.listener(|this, _, window, cx| {
-                                                        this.execute_rewind_here(window, cx);
-                                                    }),
-                                                )
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.execute_rewind_here(window, cx);
+                                                }))
                                         }),
                                 ),
                         ),

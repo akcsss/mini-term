@@ -1514,16 +1514,20 @@ impl Render for GitPanel {
             // 起不来…)就在错误下面给一个重试入口,否则只能重启或换项目
             if self.repos.is_empty() {
                 root = root.child(
-                    div().flex().px(px(10.0)).pt(px(6.0)).child(mt_ui::wave::wave_box(
-                        "git-retry-discovery-wave",
-                        crate::prompt::footer_button(
-                            "git-retry-discovery",
-                            t("gitHistory", "retryDiscovery"),
-                        )
-                        .on_click(cx.listener(|this, _, _window, cx| this.refresh_all(cx))),
-                        px(6.0),
-                        None,
-                    )),
+                    div()
+                        .flex()
+                        .px(px(10.0))
+                        .pt(px(6.0))
+                        .child(mt_ui::wave::wave_box(
+                            "git-retry-discovery-wave",
+                            crate::prompt::footer_button(
+                                "git-retry-discovery",
+                                t("gitHistory", "retryDiscovery"),
+                            )
+                            .on_click(cx.listener(|this, _, _window, cx| this.refresh_all(cx))),
+                            px(6.0),
+                            None,
+                        )),
                 );
             }
         }

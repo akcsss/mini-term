@@ -428,12 +428,10 @@ impl CommandPopover {
             .when(!searching, |el| {
                 el.cursor_pointer()
                     .wave_rounded(px(3.0))
-                    .on_click(cx.listener(
-                    move |this, _: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
                         this.toggle_group(&key_for_toggle, cx);
-                    },
-                ))
+                    }))
             })
             .child(
                 div()

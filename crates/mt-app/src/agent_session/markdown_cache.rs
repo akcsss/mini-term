@@ -107,7 +107,10 @@ fn visit_row_prewarm_segments(row: &TimelineRow, mut f: impl FnMut(SharedString,
         TimelineRow::UserBubble {
             key, text, content, ..
         } if !text.is_empty() => {
-            f(SharedString::from(format!("user-md-{key}")), content.clone());
+            f(
+                SharedString::from(format!("user-md-{key}")),
+                content.clone(),
+            );
         }
         TimelineRow::AssistantMessage {
             key,
@@ -358,10 +361,9 @@ impl MarkdownCacheHandle {
     /// 当前是否还有任何正在首次异步解析中的 Markdown 段。
     pub(super) fn has_pending(&self, cx: &App) -> bool {
         let guard = self.inner.borrow();
-        guard
-            .entries
-            .values()
-            .any(|e| e.pending_initial_parse && is_initial_parse_pending(&e.state, e.source.as_str(), cx))
+        guard.entries.values().any(|e| {
+            e.pending_initial_parse && is_initial_parse_pending(&e.state, e.source.as_str(), cx)
+        })
     }
 
     /// 测试用：当前缓存条目数。

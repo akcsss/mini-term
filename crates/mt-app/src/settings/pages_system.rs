@@ -13,12 +13,12 @@ use gpui::{
 use gpui_component::input::Input;
 use gpui_component::text::{TextView, TextViewStyle};
 use mt_config::{AppConfig, EditorConfig};
+use mt_ui::wave::WaveExt as _;
 
 use crate::extensions::format_size;
 use crate::i18n::{t, tr};
 use crate::prompt::show_alert;
 use crate::ui;
-use mt_ui::wave::WaveExt as _;
 use crate::update_check::{
     ReleaseInfo, compare_versions, fetch_latest_release, format_published_at, is_prerelease,
     resolve_include_prerelease,

@@ -309,7 +309,9 @@ impl BackgroundArtElement {
                 path: Arc::from(self.art.image.as_path()),
                 blur_tenths: (self.art.blur.clamp(0.0, 24.0) * 10.0).round() as u16,
             };
-            return window.use_asset::<BlurredBackgroundAsset>(&key, cx).flatten();
+            return window
+                .use_asset::<BlurredBackgroundAsset>(&key, cx)
+                .flatten();
         }
         let resource = Resource::Path(self.art.image.clone().into());
         window

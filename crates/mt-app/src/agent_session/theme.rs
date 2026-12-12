@@ -540,13 +540,9 @@ impl ChatTokens {
                 composer_border
             }
         });
-        let composer_glow = pack_ref.composer_glow.unwrap_or_else(|| {
-            if themed {
-                opaque_accent
-            } else {
-                text_strong
-            }
-        });
+        let composer_glow = pack_ref
+            .composer_glow
+            .unwrap_or_else(|| if themed { opaque_accent } else { text_strong });
 
         let card_bg = resolve_surface(
             pack_ref.card_bg,
@@ -624,13 +620,9 @@ impl ChatTokens {
                 fg_at(muted)
             }
         });
-        let user_stripe_accent = pack_ref.user_bubble_border.unwrap_or_else(|| {
-            if themed {
-                opaque_accent
-            } else {
-                fg_at(muted)
-            }
-        });
+        let user_stripe_accent = pack_ref
+            .user_bubble_border
+            .unwrap_or_else(|| if themed { opaque_accent } else { fg_at(muted) });
 
         let base_r = surface_style.surface_radius;
         let derive_r = |explicit: Option<f32>, factor: f32, max: f32, default: f32| -> f32 {
@@ -1038,14 +1030,8 @@ mod tests {
             shadow_strength: 1.25,
             ..Default::default()
         };
-        let tokens = ChatTokens::from_theme_with_pack(
-            dark_src(),
-            true,
-            true,
-            100,
-            Some(pack),
-            surface,
-        );
+        let tokens =
+            ChatTokens::from_theme_with_pack(dark_src(), true, true, 100, Some(pack), surface);
         assert!(tokens.themed_accent);
         assert_eq!(tokens.user_style, ChatUserStyle::Stripe);
         // themed 模式下主按钮色切为主题 accent，按钮前景色与主色保持 ≥ 4.5 对比度

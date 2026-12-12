@@ -2751,9 +2751,9 @@ impl UsagePanel {
                     .when(clickable, |el| {
                         el.cursor_pointer()
                             .wave_rounded(px(2.0))
-                            .on_click(cx.listener(
-                                move |this: &mut Self, _, _window, cx| this.click_bucket(&label, cx),
-                            ))
+                            .on_click(cx.listener(move |this: &mut Self, _, _window, cx| {
+                                this.click_bucket(&label, cx)
+                            }))
                     })
                     // 图表 hover 详情是「扫过去看数」的交互,不是「停下来问这
                     // 是什么键」——全仓那档 1200ms 会让人以为图表没反应,横向扫

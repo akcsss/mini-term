@@ -206,11 +206,7 @@ pub fn click_ripple_frame(elapsed_ms: f32, max_dist: f32, is_light: bool) -> Opt
     } else {
         (1.0 - (t - 0.14) / 0.86).powf(1.65)
     };
-    let (fill_peak, ring_peak) = if is_light {
-        (0.11, 0.24)
-    } else {
-        (0.14, 0.30)
-    };
+    let (fill_peak, ring_peak) = if is_light { (0.11, 0.24) } else { (0.14, 0.30) };
     let fill_alpha = fill_peak * env;
     let ring_alpha = ring_peak * env * (1.0 - 0.22 * t);
     let ring_width = 1.5 - 0.8 * t;
@@ -424,7 +420,13 @@ impl WaveState {
         )
     }
 
-    fn on_hover_change(&mut self, now_hovered: bool, pos: Point<Pixels>, bounds: Bounds<Pixels>, now: Instant) -> bool {
+    fn on_hover_change(
+        &mut self,
+        now_hovered: bool,
+        pos: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        now: Instant,
+    ) -> bool {
         if self.hovered == now_hovered {
             return false;
         }
@@ -460,7 +462,11 @@ impl WaveState {
     }
 
     fn revoke_click(&mut self, started_at: Instant) {
-        if let Some(idx) = self.ripples.iter().rposition(|r| r.started_at == started_at) {
+        if let Some(idx) = self
+            .ripples
+            .iter()
+            .rposition(|r| r.started_at == started_at)
+        {
             self.ripples.remove(idx);
         }
         self.pressed = false;
@@ -500,10 +506,9 @@ impl WaveState {
         {
             self.hover_wave = None;
         }
-        if self
-            .released_at
-            .is_some_and(|at| now.saturating_duration_since(at).as_secs_f32() * 1000.0 >= PRESS_RELEASE_MS)
-        {
+        if self.released_at.is_some_and(|at| {
+            now.saturating_duration_since(at).as_secs_f32() * 1000.0 >= PRESS_RELEASE_MS
+        }) {
             self.released_at = None;
         }
         !self.ripples.is_empty()
@@ -560,7 +565,13 @@ fn paint_wave_effects(
         let hover_wave_snap = st.hover_wave;
         let ripples_snap = st.ripples.clone();
         let press_alpha = st.press_alpha(now, pal.is_light);
-        (hover_level, hover_wave_snap, ripples_snap, press_alpha, animating)
+        (
+            hover_level,
+            hover_wave_snap,
+            ripples_snap,
+            press_alpha,
+            animating,
+        )
     };
 
     let glow_alpha = hover_glow_alpha(hover_level, pal.is_light);
@@ -581,7 +592,8 @@ fn paint_wave_effects(
 
             // 2. 鼠标移入选中波动（涟漪扩散 + 圆角内缘呼吸微光）
             if let Some(hw) = hover_wave_snap {
-                let elapsed_ms = now.saturating_duration_since(hw.started_at).as_secs_f32() * 1000.0;
+                let elapsed_ms =
+                    now.saturating_duration_since(hw.started_at).as_secs_f32() * 1000.0;
                 if let Some(frame) = hover_wave_frame(elapsed_ms, w, h, hw.origin, pal.is_light) {
                     let cx = f32::from(bounds.origin.x) + hw.origin.0;
                     let cy = f32::from(bounds.origin.y) + hw.origin.1;
@@ -621,8 +633,10 @@ fn paint_wave_effects(
 
             // 4. 点击水波纹（主波面 + 领跑光环 + 滞后次余波环）
             for ripple in &ripples_snap {
-                let elapsed_ms =
-                    now.saturating_duration_since(ripple.started_at).as_secs_f32() * 1000.0;
+                let elapsed_ms = now
+                    .saturating_duration_since(ripple.started_at)
+                    .as_secs_f32()
+                    * 1000.0;
                 let max_d = max_corner_distance(ripple.origin, w, h);
                 if let Some(frame) = click_ripple_frame(elapsed_ms, max_d, pal.is_light) {
                     let cx = f32::from(bounds.origin.x) + ripple.origin.0;
@@ -675,9 +689,12 @@ fn paint_wave_effects(
                 return;
             }
             let now_hovered = hb.is_hovered(window);
-            let changed = st
-                .borrow_mut()
-                .on_hover_change(now_hovered, event.position, bounds, Instant::now());
+            let changed = st.borrow_mut().on_hover_change(
+                now_hovered,
+                event.position,
+                bounds,
+                Instant::now(),
+            );
             if changed {
                 cx.notify(view);
             }
@@ -692,9 +709,12 @@ fn paint_wave_effects(
                 return;
             }
             let now_hovered = hb.is_hovered(window);
-            let changed = st
-                .borrow_mut()
-                .on_hover_change(now_hovered, event.position, bounds, Instant::now());
+            let changed = st.borrow_mut().on_hover_change(
+                now_hovered,
+                event.position,
+                bounds,
+                Instant::now(),
+            );
             if changed {
                 cx.notify(view);
             }
@@ -785,11 +805,7 @@ impl WaveLayer {
 }
 
 /// 创建一个独立的波动子层（给无 `Stateful` 的普通 `Div` 使用，需传入局部唯一 id）。
-pub fn wave_layer(
-    id: impl Into<ElementId>,
-    radius: Pixels,
-    tint: Option<Hsla>,
-) -> WaveLayer {
+pub fn wave_layer(id: impl Into<ElementId>, radius: Pixels, tint: Option<Hsla>) -> WaveLayer {
     WaveLayer::new(radius, tint).with_id(id)
 }
 
@@ -1074,7 +1090,11 @@ mod tests {
         let t2 = t1 + Duration::from_millis(1);
         assert!(try_claim_click(p, inner_bounds, &inner, t2));
         inner.borrow_mut().push_click(p, inner_bounds, t2);
-        assert_eq!(outer.borrow().ripples.len(), 0, "外层波纹被更小内层自动撤销");
+        assert_eq!(
+            outer.borrow().ripples.len(),
+            0,
+            "外层波纹被更小内层自动撤销"
+        );
         assert!(!outer.borrow().pressed);
         assert_eq!(inner.borrow().ripples.len(), 2);
     }
@@ -1108,7 +1128,8 @@ mod tests {
         }
         assert_eq!(st.ripples.len(), MAX_RIPPLES);
         // 播完后全部清理，不再请求帧
-        let after = t0 + Duration::from_millis(4 * 40) + WAVE_CLICK_DURATION + Duration::from_millis(10);
+        let after =
+            t0 + Duration::from_millis(4 * 40) + WAVE_CLICK_DURATION + Duration::from_millis(10);
         assert!(!st.prune_and_is_animating(after));
         assert!(st.ripples.is_empty());
     }

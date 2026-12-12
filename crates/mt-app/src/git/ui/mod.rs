@@ -250,9 +250,7 @@ fn icon_button_with(
             .opacity(0.5)
             .child(icon(shapes, ICON_SIZE, ui::text_muted()));
     }
-    let base = base
-        .cursor_pointer()
-        .hover(|el| el.bg(button_hover_bg()));
+    let base = base.cursor_pointer().hover(|el| el.bg(button_hover_bg()));
     let base = if hover_ink == ui::color_error() {
         base.wave_tint(px(4.0), ui::color_error())
     } else {
@@ -785,16 +783,16 @@ impl SectionHeader {
                     .hover(|el| el.bg(hover_bg()))
                     .wave_rounded(px(if self.group { 4.0 } else { 2.0 }))
                     .child(
-                    div()
-                        .flex_none()
-                        .w(px(ICON_SIZE))
-                        .flex()
-                        .justify_center()
-                        .child(chevron(turns.unwrap_or(crate::fold_motion::settled_value(
-                            open,
-                            crate::fold_motion::OPEN_TURNS,
-                        )))),
-                )
+                        div()
+                            .flex_none()
+                            .w(px(ICON_SIZE))
+                            .flex()
+                            .justify_center()
+                            .child(chevron(turns.unwrap_or(crate::fold_motion::settled_value(
+                                open,
+                                crate::fold_motion::OPEN_TURNS,
+                            )))),
+                    )
             })
             .when_some(self.icon, |el, shapes| {
                 el.child(icon(shapes, ICON_SIZE, ink.unwrap_or(ui::text_muted())))

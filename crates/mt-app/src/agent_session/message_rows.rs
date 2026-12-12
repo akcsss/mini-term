@@ -449,27 +449,25 @@ pub(super) fn render_assistant_message(
             .w_full()
             .flex()
             .flex_col()
-            .children(segments.iter().enumerate().map(|(i, seg)| {
-                match seg {
-                    RowSegment::Markdown(text) => {
-                        markdown(SharedString::from(format!("{key}-seg{i}")), text, cx)
-                    }
-                    RowSegment::Images(images) => super::chat_images::render_image_group(
-                        &format!("{key}-seg{i}"),
-                        images,
-                        tokens,
-                        typo,
-                        view.clone(),
-                    ),
-                    RowSegment::Mermaid { code, fence } => super::chat_images::render_mermaid(
-                        &format!("{key}-seg{i}"),
-                        code,
-                        markdown(SharedString::from(format!("{key}-seg{i}-src")), fence, cx),
-                        tokens,
-                        typo,
-                        view.clone(),
-                    ),
+            .children(segments.iter().enumerate().map(|(i, seg)| match seg {
+                RowSegment::Markdown(text) => {
+                    markdown(SharedString::from(format!("{key}-seg{i}")), text, cx)
                 }
+                RowSegment::Images(images) => super::chat_images::render_image_group(
+                    &format!("{key}-seg{i}"),
+                    images,
+                    tokens,
+                    typo,
+                    view.clone(),
+                ),
+                RowSegment::Mermaid { code, fence } => super::chat_images::render_mermaid(
+                    &format!("{key}-seg{i}"),
+                    code,
+                    markdown(SharedString::from(format!("{key}-seg{i}-src")), fence, cx),
+                    tokens,
+                    typo,
+                    view.clone(),
+                ),
             }))
             .into_any_element(),
         None => markdown(SharedString::from(key.to_string()), content, cx),
@@ -948,10 +946,7 @@ pub(super) fn render_user_bubble(
         .when(!is_bubble, |el| el.w_full())
         .min_w_0()
         .when(is_stripe, |el| {
-            el.overflow_hidden()
-                .pl(px(16.0))
-                .pr(px(14.0))
-                .py(px(10.0))
+            el.overflow_hidden().pl(px(16.0)).pr(px(14.0)).py(px(10.0))
         })
         .when(!is_stripe, |el| el.px(px(14.0)).py(px(10.0)))
         .rounded(px(tokens.bubble_radius))

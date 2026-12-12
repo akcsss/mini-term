@@ -184,7 +184,9 @@ impl PopoverFrame {
 
 /// 浮层卡片的框体：按主题包圆角缩放（以默认 10px 为基准）与阴影强度缩放。
 fn card_chrome(radius: f32, tokens: ChatTokens) -> gpui::Style {
-    let scaled_radius = (radius * (tokens.popover_radius / 10.0)).round().clamp(0.0, 22.0);
+    let scaled_radius = (radius * (tokens.popover_radius / 10.0))
+        .round()
+        .clamp(0.0, 22.0);
     let mut style = chrome_style(|el| {
         el.rounded(px(scaled_radius))
             .border_1()

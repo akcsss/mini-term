@@ -258,12 +258,9 @@ fn install_highlight_theme(
     overrides: &SyntaxThemePack,
     cx: &mut App,
 ) {
-    gpui_component::Theme::global_mut(cx).highlight_theme =
-        std::sync::Arc::new(highlight_theme_for_with_overrides(
-            palette,
-            appearance,
-            overrides,
-        ));
+    gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(
+        highlight_theme_for_with_overrides(palette, appearance, overrides),
+    );
 }
 
 /// 正文字色与代码底的最低对比度(WCAG AA 正文档)。
@@ -419,8 +416,16 @@ pub(crate) fn highlight_theme_for_with_overrides(
     let type_ = plain(overrides.type_name.unwrap_or(palette.color_folder)); // --syn-type(含 class/namespace/annotation)
     let property = plain(overrides.property.unwrap_or(palette.color_info)); // --syn-property(含 attribute/label/link)
     let tag = plain(overrides.tag.unwrap_or(palette.color_error)); // --syn-tag
-    let comment = style(faint(overrides.comment.unwrap_or(palette.text_muted)), true, false); // --syn-comment,原版带斜体
-    let operator = style(faint(overrides.operator.unwrap_or(palette.text_secondary)), false, false); // --syn-operator(含 punctuation/bracket)
+    let comment = style(
+        faint(overrides.comment.unwrap_or(palette.text_muted)),
+        true,
+        false,
+    ); // --syn-comment,原版带斜体
+    let operator = style(
+        faint(overrides.operator.unwrap_or(palette.text_secondary)),
+        false,
+        false,
+    ); // --syn-operator(含 punctuation/bracket)
     let primary = plain(palette.text_primary);
 
     let mut syntax = SyntaxColors::default();
@@ -719,7 +724,12 @@ mod tests {
         assert_eq!(p.diff_mod_text, applied.diff.mod_text.unwrap());
 
         let hl = highlight_theme_for_with_overrides(&p, Appearance::Dark, &applied.syntax);
-        let kw = hl.style.syntax.style("keyword").and_then(|s| s.color).unwrap();
+        let kw = hl
+            .style
+            .syntax
+            .style("keyword")
+            .and_then(|s| s.color)
+            .unwrap();
         let surfaces = code_surfaces(&p);
         for bg in surfaces {
             assert!(contrast(kw, bg) >= CODE_TEXT_MIN_CONTRAST);

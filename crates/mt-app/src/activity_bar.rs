@@ -277,15 +277,15 @@ fn with_hover_label<F>(
 where
     F: Fn(&bool, &mut Window, &mut App) + 'static,
 {
-    button
-        .wave_rounded(px(4.0))
-        .on_hover(on_hover)
-        .when_some(label_progress, move |el, progress| {
+    button.wave_rounded(px(4.0)).on_hover(on_hover).when_some(
+        label_progress,
+        move |el, progress| {
             el.child(HoverLabel {
                 text: tip,
                 progress,
             })
-        })
+        },
+    )
 }
 
 /// 单位方框换算:原版 viewBox 是 `0 0 16 16`,除以 16 即可。
@@ -941,7 +941,10 @@ mod tests {
             .expect("退场途中应保留平滑进度");
         assert!(mid_p > 0.0 && mid_p < 1.0, "退场中途应平滑缩回: {mid_p}");
         let done = Instant::now() + TOOLTIP_OUT.duration + Duration::from_millis(20);
-        assert!(session.progress_at("one", done).is_none(), "退场播完自动卸载");
+        assert!(
+            session.progress_at("one", done).is_none(),
+            "退场播完自动卸载"
+        );
 
         // 退场还没播完时离开整条边条:不硬掐断正在播的退场
         assert!(session.reset());

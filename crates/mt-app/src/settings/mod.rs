@@ -92,8 +92,8 @@ use crate::prompt::{kind, open_guarded_with_dismiss};
 use crate::segment_slider::IndicatorSlider;
 use crate::store::{AppStore, MAX_SCROLLBACK, resolve_scrollback};
 use crate::ui;
-use mt_ui::wave::WaveExt as _;
 use crate::update_check::ReleaseInfo;
+use mt_ui::wave::WaveExt as _;
 
 mod pages_ai;
 mod pages_appearance;

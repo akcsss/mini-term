@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, Window, div, prelude::FluentBuilder as _, px,
+    Context, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{RangeHighlight, RenderedText, TextViewState};
 use gpui_component::Sizable as _;

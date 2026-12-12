@@ -13,6 +13,7 @@ use gpui_component::ActiveTheme as _;
 use gpui_component::WindowExt as _;
 use gpui_component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::file_tree::FileTree;
 use crate::focus_nav::Direction;
@@ -30,7 +31,6 @@ use crate::tray::{Tray, TrayEvent};
 use crate::tree::SplitDirection;
 use crate::usage_panel::UsagePanel;
 use crate::workbench_area::{WorkbenchArea, WorkbenchTabBar};
-use mt_ui::wave::WaveExt as _;
 use crate::{
     ClosePane, CloseTerminalTab, FocusDown, FocusLeft, FocusRight, FocusUp, GlobalSearch,
     JumpAttention, MarkerNext, MarkerPrev, MoveTabLeft, MoveTabRight, NewAgentSession, NewTerminal,

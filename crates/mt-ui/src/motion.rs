@@ -1620,7 +1620,11 @@ mod tests {
                 .map(|i| ease(easing, i as f32 / 400.0))
                 .fold(0.0_f32, f32::max)
         };
-        for easing in [Easing::SpringPop, Easing::SpringGentle, Easing::SpringSnappy] {
+        for easing in [
+            Easing::SpringPop,
+            Easing::SpringGentle,
+            Easing::SpringSnappy,
+        ] {
             assert!(easing.has_overshoot());
             assert_eq!(ease(easing, 0.0), 0.0, "{easing:?} 起点必须严格为 0");
             assert_eq!(ease(easing, 1.0), 1.0, "{easing:?} 终点必须严格为 1");
@@ -1676,7 +1680,11 @@ mod tests {
         assert_eq!(TOAST_SLIDE_IN.duration, Duration::from_millis(400));
         assert_eq!(TAG_FADE_IN.duration, Duration::from_millis(300));
         for pop in [OVERLAY_IN, MENU_IN, POPOVER_IN, TOOLTIP_IN] {
-            assert_eq!(pop.easing, Easing::SpringPop, "{pop:?} 应走 SpringPop 过冲曲线");
+            assert_eq!(
+                pop.easing,
+                Easing::SpringPop,
+                "{pop:?} 应走 SpringPop 过冲曲线"
+            );
         }
         // 退场曲线不得在末尾拖滞卡顿:t=0.80 时仍有 >=25% 路程干脆收拢
         assert!(
@@ -1691,7 +1699,11 @@ mod tests {
             TOOLTIP_OUT,
             TOAST_SLIDE_OUT,
         ] {
-            assert_eq!(exit.easing, Easing::EaseExit, "{exit:?} 应走 EaseExit 退场曲线");
+            assert_eq!(
+                exit.easing,
+                Easing::EaseExit,
+                "{exit:?} 应走 EaseExit 退场曲线"
+            );
         }
         assert!(!DRAWER_IN.easing.has_overshoot());
         assert!(!FROST_IN.easing.has_overshoot());
