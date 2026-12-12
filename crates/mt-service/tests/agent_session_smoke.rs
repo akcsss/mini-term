@@ -549,6 +549,14 @@ rl.on('line', (line) => {
     });
     send({
       jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: ctx.sessionId,
+        update: { sessionUpdate: 'usage_update', used: 750, size: 1000000 }
+      }
+    });
+    send({
+      jsonrpc: '2.0',
       id: ctx.promptRpcId,
       result: {
         stopReason: 'end_turn',
@@ -1128,7 +1136,7 @@ fn agy_mock_acp_config_switch_approval_and_pool_smoke() {
         assert_eq!(final_snap.usage.input_tokens, 1200);
         assert_eq!(final_snap.usage.output_tokens, 34);
         assert_eq!(final_snap.usage.cache_read_tokens, 200);
-        assert_eq!(final_snap.usage.context_used_tokens, Some(1400));
+        assert_eq!(final_snap.usage.context_used_tokens, Some(750));
         assert_eq!(final_snap.usage.context_window_tokens, Some(1_000_000));
         let turn = final_snap.turns.last().unwrap();
         assert!(turn.items.iter().any(|it| matches!(
@@ -2982,6 +2990,144 @@ fn agy_compact_turn_leaves_a_divider_and_drops_stale_usage() {
         assert!(divider < reply, "分隔行落在回复前面: {:?}", turn.items);
         assert_eq!(turn.items.iter().filter(|it| is_divider(it)).count(), 1);
         assert_eq!(snap.usage.context_used_tokens, Some(11530));
+        mgr.close_tab(&s.id);
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 真实 agy 1.5.30 多步回合（工具调用 + 缓存命中 + 回合中自动压缩）的 ACP 线缆重放：
+/// - 回合中每步 `usage_update` 报的是**当前上下文窗口占用**（`used` / `size`）；
+/// - 回合收尾 `session/prompt` 回包的 `usage` 是本回合所有 LLM 调用的**累计消耗**
+///   （`inputTokens` + `cachedReadTokens` 会按步骤数成倍放大，不能覆盖 `context_used_tokens`）。
+const MOCK_AGY_MULTI_STEP_USAGE_JS: &str = r#"
+import readline from 'node:readline';
+
+const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+const update = (sessionId, u) =>
+  send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } });
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const ok = (result) => send({ jsonrpc: '2.0', id: msg.id, result });
+  if (msg.method === 'initialize') {
+    ok({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'Mock agy', version: '1.5.30' } });
+  } else if (msg.method === 'session/new') {
+    ok({ sessionId: 'agy-usage-1' });
+  } else if (msg.method === 'session/prompt') {
+    const { sessionId } = msg.params;
+    const text = msg.params.prompt.map((b) => b.text ?? '').join('');
+    if (text === 'turn-1') {
+      update(sessionId, { sessionUpdate: 'usage_update', used: 0, size: 1048576 });
+      update(sessionId, {
+        sessionUpdate: 'usage_update',
+        used: 14686,
+        size: 1048576,
+        _meta: { antigravity: { turnUsage: { inputTokens: 14545, outputTokens: 141, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 93, totalTokens: 14686 } } }
+      });
+      update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call_1', name: 'read_file', status: 'in_progress' });
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'call_1', name: 'read_file', status: 'completed', rawOutput: 'ok' });
+      update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello-probe-line' } });
+      update(sessionId, {
+        sessionUpdate: 'usage_update',
+        used: 14773,
+        size: 1048576,
+        _meta: { antigravity: { turnUsage: { inputTokens: 16936, outputTokens: 191, cachedReadTokens: 12332, cachedWriteTokens: 0, thoughtTokens: 137, totalTokens: 29459 } } }
+      });
+      ok({
+        stopReason: 'end_turn',
+        usage: { inputTokens: 16936, outputTokens: 191, cachedReadTokens: 12332, cachedWriteTokens: 0, thoughtTokens: 137, totalTokens: 29459 }
+      });
+    } else if (text === 'turn-2') {
+      update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+      update(sessionId, {
+        sessionUpdate: 'usage_update',
+        used: 14873,
+        size: 1048576,
+        _meta: { antigravity: { turnUsage: { inputTokens: 2177, outputTokens: 22, cachedReadTokens: 12674, cachedWriteTokens: 0, thoughtTokens: 20, totalTokens: 14873 } } }
+      });
+      ok({
+        stopReason: 'end_turn',
+        usage: { inputTokens: 2177, outputTokens: 22, cachedReadTokens: 12674, cachedWriteTokens: 0, thoughtTokens: 20, totalTokens: 14873 }
+      });
+    } else if (text === 'turn-3-auto-compact') {
+      update(sessionId, { sessionUpdate: 'usage_update', used: 900000, size: 1048576 });
+      update(sessionId, { sessionUpdate: 'compaction_update', status: 'in_progress' });
+      update(sessionId, { sessionUpdate: 'usage_update', used: 920000, size: 1048576 });
+      update(sessionId, { sessionUpdate: 'compaction_update', status: 'completed' });
+      update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'resumed after auto-compact' } });
+      update(sessionId, { sessionUpdate: 'usage_update', used: 35000, size: 1048576 });
+      ok({
+        stopReason: 'end_turn',
+        usage: { inputTokens: 200000, outputTokens: 1500, cachedReadTokens: 750000, totalTokens: 951500 }
+      });
+    }
+  } else if (msg.id !== undefined && msg.method) {
+    ok({});
+  }
+});
+rl.on('close', () => process.exit(0));
+"#;
+
+/// 回归：agy `session/prompt` 回包的 `usage` 是整回合所有 LLM 调用的累计消耗，
+/// 回合结束时不得用 `inputTokens + cachedReadTokens` 覆写 `usage_update` 报出的当前上下文占用。
+#[test]
+fn agy_multi_step_turn_preserves_usage_update_context_over_prompt_result() {
+    let dir = make_temp_dir("agy-multi-step-usage");
+    let bin = write_node_mock_bin(&dir, "mock-agy-usage", MOCK_AGY_MULTI_STEP_USAGE_JS);
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mgr = AgentSessionManager::open_in_memory(
+            DriverBinaryConfig {
+                codex_path: None,
+                claude_path: None,
+                agy_path: Some(bin),
+                pi_path: None,
+            },
+            tokio::runtime::Handle::current(),
+        )
+        .unwrap();
+        let s = mgr.create_session(CreateSessionRequest {
+            project_id: "p".into(),
+            driver: AgentDriverKind::AgyAcp,
+            cwd: dir.clone(),
+            worktree_branch: None,
+            model: None,
+            effort: None,
+            permission_mode: PermissionMode::Manual,
+            warm_connect: false,
+            ephemeral: true,
+        });
+
+        // 回合 1（2 步工具调用）：上下文应保持 usage_update 的 14_773，而非回包累计 16_936 + 12_332 = 29_268
+        send_and_wait_idle(&mgr, &s.id, "turn-1", 1).await;
+        let snap1 = mgr.snapshot(&s.id).unwrap();
+        assert_eq!(snap1.usage.context_used_tokens, Some(14_773));
+        assert_eq!(snap1.usage.context_window_tokens, Some(1_048_576));
+        assert_eq!(snap1.usage.input_tokens, 16_936);
+        assert_eq!(snap1.usage.output_tokens, 191);
+        assert_eq!(snap1.usage.cache_read_tokens, 12_332);
+
+        // 回合 2（单步带缓存）：上下文应保持 usage_update 的 14_873，而非被回包 2_177 + 12_674 = 14_851 覆盖
+        send_and_wait_idle(&mgr, &s.id, "turn-2", 2).await;
+        let snap2 = mgr.snapshot(&s.id).unwrap();
+        assert_eq!(snap2.usage.context_used_tokens, Some(14_873));
+        assert_eq!(snap2.usage.context_window_tokens, Some(1_048_576));
+        assert_eq!(snap2.usage.input_tokens, 2_177);
+        assert_eq!(snap2.usage.output_tokens, 22);
+        assert_eq!(snap2.usage.cache_read_tokens, 12_674);
+
+        // 回合 3（普通回合中途自动压缩）：压缩后的新上下文 35_000 不得被回包累计 950_000 覆盖
+        send_and_wait_idle(&mgr, &s.id, "turn-3-auto-compact", 3).await;
+        let snap3 = mgr.snapshot(&s.id).unwrap();
+        assert_eq!(snap3.usage.context_used_tokens, Some(35_000));
+        assert_eq!(snap3.usage.context_window_tokens, Some(1_048_576));
+
         mgr.close_tab(&s.id);
     });
     let _ = fs::remove_dir_all(&dir);
