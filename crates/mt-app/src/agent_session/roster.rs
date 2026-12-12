@@ -13,6 +13,7 @@ use mt_app_core::agent_session::{
 };
 
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::i18n::{t, tr};
 
@@ -139,6 +140,7 @@ impl AgentSessionView {
             .rounded(px(6.0))
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_body))
+            .wave_rounded(px(6.0))
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -208,6 +210,7 @@ impl AgentSessionView {
                                     .border_color(tokens.border_card)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(tokens.hover_bg))
+                                    .wave_rounded(px(6.0))
                                     .text_size(typo.xs_size())
                                     .text_color(tokens.text_body)
                                     .child(icon(ICON_STOP, 10.0, faint))
@@ -330,6 +333,7 @@ impl AgentSessionView {
                 .when(!stopping, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(6.0))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.stop_background_task(task_id.clone(), cx);
@@ -353,6 +357,7 @@ impl AgentSessionView {
             .when_some(entry.subagent_id.clone(), |el, sub_id| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg))
+                    .wave_rounded(px(4.0))
                     .tip(tr!("agentSession", "subagentOpen", name = title.clone()).to_string())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_subagent_sheet(&sub_id, window, cx);

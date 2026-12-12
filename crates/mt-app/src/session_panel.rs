@@ -79,6 +79,7 @@ use mt_ai::sessions::{AiSession, AiSessionMessage, LineageEdge, SessionDeleteErr
 use mt_config::SshConnection;
 use mt_ui::icons::{AiVendor, BrandIcon, StatusDot};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::file_viewer::{CodeCopyFeedback, code_copy_actions};
 use crate::i18n::{t, tr};
@@ -1597,8 +1598,11 @@ impl SessionPanel {
                             .child(
                                 div()
                                     .id(SharedString::from(format!("session-msg-copy-{ix}")))
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
                                     .cursor_pointer()
                                     .hover(|el| el.text_color(ui::accent()))
+                                    .wave_rounded(px(3.0))
                                     .child(t("sessionViewer", "copyMessage"))
                                     .on_click(move |_, _window, cx| {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -1631,10 +1635,13 @@ impl SessionPanel {
                 div()
                     .id("session-preview-more")
                     .py(px(8.0))
+                    .px(px(6.0))
+                    .rounded(px(4.0))
                     .text_size(ui::font_px(11.0))
                     .text_color(ui::text_muted())
                     .cursor_pointer()
                     .hover(|el| el.text_color(ui::accent()))
+                    .wave_rounded(px(4.0))
                     .child(tr!("sessionList", "loadMore", n = remaining))
                     .on_click(cx.listener(|this: &mut Self, _, _window, cx| {
                         if let Some(preview) = this.preview.as_mut() {
@@ -1929,6 +1936,7 @@ impl SessionPanel {
                     .text_size(ui::font_px(12.0))
                     .hover(|el| el.bg(ui::border_subtle()))
                     .cursor_pointer()
+                    .wave_rounded(px(4.0))
                     .tip(tip)
                     // 整行可点:树模式跳转 / 恢复,平铺模式「查看」(右键菜单第一项)
                     .on_click(cx.listener(move |this: &mut Self, _, window, cx| {
@@ -2036,10 +2044,13 @@ impl SessionPanel {
                 div()
                     .id("session-load-more")
                     .py(px(6.0))
+                    .px(px(6.0))
+                    .rounded(px(4.0))
                     .text_size(ui::font_px(11.0))
                     .text_color(ui::text_muted())
                     .cursor_pointer()
                     .hover(|el| el.text_color(ui::accent()))
+                    .wave_rounded(px(4.0))
                     .on_click(cx.listener(|this: &mut Self, _, _window, cx| {
                         this.display_count += PAGE_SIZE;
                         cx.notify();
@@ -2119,10 +2130,12 @@ impl SessionPanel {
                                     ui::mono(div())
                                         .id("session-view-toggle")
                                         .px(px(4.0))
+                                        .rounded(px(3.0))
                                         .text_size(ui::font_px(12.0))
                                         .text_color(ui::text_muted())
                                         .cursor_pointer()
                                         .hover(|el| el.text_color(ui::text_primary()))
+                                        .wave_rounded(px(3.0))
                                         .tip(if tree {
                                             t("sessionList", "viewFlat")
                                         } else {
@@ -2138,10 +2151,12 @@ impl SessionPanel {
                                 div()
                                     .id("session-refresh")
                                     .px(px(4.0))
+                                    .rounded(px(3.0))
                                     .text_size(ui::font_px(12.0))
                                     .text_color(ui::text_muted())
                                     .cursor_pointer()
                                     .hover(|el| el.text_color(ui::accent()))
+                                    .wave_rounded(px(3.0))
                                     .tip(t("sessionList", "refresh"))
                                     .on_click(cx.listener(|this: &mut Self, _, _window, cx| {
                                         this.refresh(true, cx);

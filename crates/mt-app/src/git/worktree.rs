@@ -48,6 +48,7 @@ use crate::menu::{self, MenuItem};
 use crate::prompt::{autofocus, kind, open_guarded, show_alert};
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 // ─── 纯逻辑小件 ───────────────────────────────────────────────
 
@@ -1289,9 +1290,11 @@ fn render_group(
                 .gap(px(8.0))
                 .h(px(git_ui::ROW_H + 4.0))
                 .px(px(8.0))
+                .rounded(px(4.0))
                 .cursor_pointer()
                 .when(selected, |el| el.bg(ui::accent_subtle()))
                 .when(!selected, |el| el.hover(|el| el.bg(git_ui::hover_bg())))
+                .wave_rounded(px(4.0))
                 .child(git_ui::check_box(selected, ui::accent()))
                 .child(git_ui::icon(
                     git_ui::ICON_REPO,
@@ -1527,6 +1530,7 @@ fn render_worktree_row(
         .when_some(switch_target, |el, target_project_id| {
             el.cursor_pointer()
                 .hover(|el| el.bg(git_ui::hover_bg()))
+                .wave_rounded(px(4.0))
                 .on_click(move |_: &ClickEvent, window, cx| {
                     store_for_switch.update(cx, |store, cx| {
                         store.open_added_project(&target_project_id, window, cx);
@@ -1624,6 +1628,7 @@ fn render_create_section(
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(|el| el.bg(git_ui::hover_bg()))
+        .wave_rounded(px(6.0))
         .child(git_ui::icon(
             git_ui::ICON_PLUS,
             git_ui::ICON_SIZE,
@@ -1962,6 +1967,7 @@ fn dropdown(
         .border_color(ui::border_default())
         .cursor_pointer()
         .hover(|el| el.bg(git_ui::hover_bg()))
+        .wave_rounded(px(4.0))
         .text_size(ui::font_px(12.0))
         .text_color(ui::text_primary())
         .child(div().min_w(px(0.0)).truncate().child(current))

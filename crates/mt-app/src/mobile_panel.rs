@@ -42,6 +42,7 @@ use crate::mobile_relay::{
 use crate::prompt::{Confirm, autofocus, dialog_title, kind, open_guarded};
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 面板宽度(原版 `w-[440px]`)。窄窗口下由
 /// [`ui::clamp_dialog_width`] 压回窗口内。
@@ -928,6 +929,7 @@ fn render_draft_form(
                 .border_color(ui::border_default())
                 .cursor_pointer()
                 .hover(|el| el.border_color(ui::accent()))
+                .wave_rounded(px(4.0))
                 .text_size(ui::font_px(13.0))
                 .text_color(ui::text_primary())
                 .child(shell_label)
@@ -1246,6 +1248,7 @@ fn accent_button(
         .text_color(ui::accent())
         .cursor_pointer()
         .hover(|el| el.opacity(0.9))
+        .wave_rounded(px(4.0))
         .child(label.into())
 }
 
@@ -1270,6 +1273,7 @@ fn danger_ghost_button(
         .text_color(ui::color_error())
         .cursor_pointer()
         .hover(|el| el.border_color(ui::color_error()))
+        .wave_tint(px(4.0), ui::color_error())
         .child(label.into())
 }
 

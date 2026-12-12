@@ -39,6 +39,7 @@ use mt_ui::tooltip::TooltipExt as _;
 
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::context_ring::{
     render_context_embedded, render_context_popover, render_context_ring_button,
@@ -462,6 +463,7 @@ pub(super) fn render_composer(
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg))
+                    .wave_rounded(px(6.0))
                     .tip(t("agentSession", "moreControlsTip"))
                     .child(icon(ICON_ELLIPSIS, 14.0, tokens.text_muted))
                     .child(view.popover_motion.probe(ComposerPopover::More))
@@ -720,6 +722,7 @@ fn render_primary_button(
             .bg(tokens.accent)
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.primary_hover))
+            .wave_tint(px(9999.0), tokens.primary_fg)
             .tip(label)
             .child(icon(shape, 16.0, tokens.primary_fg))
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
@@ -743,6 +746,7 @@ fn render_primary_button(
             .when(!stopping, |btn| {
                 btn.cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg))
+                    .wave_full()
                     .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
                         if ev.click_count() > 1 {
                             return;
@@ -788,6 +792,7 @@ fn render_primary_button(
                 .when(!disabled, |btn| {
                     btn.cursor_pointer()
                         .hover(move |s| s.bg(tokens.primary_hover))
+                        .wave_tint(px(9999.0), tokens.primary_fg)
                 })
                 .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                     if disabled || ev.click_count() > 1 {
@@ -812,6 +817,7 @@ fn render_attach_button(tokens: ChatTokens, cx: &mut Context<AgentSessionView>) 
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(8.0))
         .tip(t("agentSession", "attachFile"))
         .child(icon(ICON_PLUS, 16.0, tokens.text_muted))
         .on_click(cx.listener(|this, _, window, cx| {
@@ -859,6 +865,7 @@ fn render_permission_button(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(6.0))
         .tip(tip)
         .child(icon(permission_mode_icon(shown), 14.0, icon_color))
         .child(view.popover_motion.probe(ComposerPopover::Mode))
@@ -1003,6 +1010,7 @@ fn render_plan_chip(
         .text_color(tokens.text_body)
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_full()
         .tip(t("agentSession", "exitPlanMode"))
         .child(hover_swap_icons(
             "agent-plan-chip",
@@ -1054,6 +1062,7 @@ fn render_model_pill(
         .text_size(typo.xs_size())
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(6.0))
         .tip(tip)
         .when(compact, |el| {
             el.child(icon(ICON_SLIDERS, 14.0, tokens.text_muted))
@@ -1336,6 +1345,7 @@ fn render_attachments_bar(
                                     .rounded(px(4.0))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(tokens.hover_bg))
+                                    .wave_rounded(px(4.0))
                                     .child(icon(ICON_CLOSE, 10.5, tokens.text_muted))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.remove_attachment(aidx, window, cx);
@@ -1434,6 +1444,7 @@ fn render_queued_card(
                 .gap(px(6.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(6.0))
                 .text_color(tokens.text_muted)
                 .child(icon(
                     if collapsed {
@@ -1472,6 +1483,7 @@ fn render_queued_card(
                             .text_color(tokens.text_muted)
                             .cursor_pointer()
                             .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+                            .wave_rounded(px(6.0))
                             .when(editing_id.is_some(), |el| el.opacity(0.5))
                             .child(icon(ICON_TRASH, 12.0, tokens.text_muted))
                             .child(t("agentSession", "queueClearAll"))
@@ -1494,6 +1506,7 @@ fn render_queued_card(
                             .text_color(tokens.primary_fg)
                             .cursor_pointer()
                             .hover(move |s| s.bg(tokens.primary_hover))
+                            .wave_tint(px(6.0), tokens.primary_fg)
                             .child(icon(ICON_PLAY, 11.0, tokens.primary_fg))
                             .child(t("agentSession", "queueResume"))
                             .on_click(cx.listener(|this, _, _window, cx| {
@@ -1519,6 +1532,7 @@ fn render_queued_card(
                                     .hover(move |s| {
                                         s.bg(tokens.hover_bg).text_color(tokens.text_strong)
                                     })
+                                    .wave_rounded(px(6.0))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.send_all_queued(window, cx);
                                     }))
@@ -1587,6 +1601,7 @@ fn render_queued_card(
             .text_color(tokens.text_muted)
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .child(if show_all {
                 SharedString::from(t("agentSession", "queueShowLess"))
             } else {
@@ -1940,6 +1955,7 @@ fn render_queued_edit_row(
                         .text_color(tokens.text_muted)
                         .cursor_pointer()
                         .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+                        .wave_rounded(px(6.0))
                         .child(t("agentSession", "cancelEdit"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cancel_edit_queued(window, cx);
@@ -1967,6 +1983,7 @@ fn render_queued_edit_row(
                         .when(can_save, |el| {
                             el.cursor_pointer()
                                 .hover(move |s| s.bg(tokens.primary_hover))
+                                .wave_tint(px(6.0), tokens.primary_fg)
                         })
                         .child(t("agentSession", "saveEdit"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1996,6 +2013,7 @@ fn queue_icon_btn(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(6.0))
         .when(!tip_text.is_empty(), |el| el.tip(tip_text))
         .child(icon(shapes, 13.0, tokens.text_muted))
         .on_click(on_click)
@@ -2067,6 +2085,7 @@ fn render_completion_popup(
             .w_full()
             .rounded(px(6.0))
             .cursor_pointer()
+            .wave_rounded(px(6.0))
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
                 this.on_completion_item_mouse_move(idx, ev.position, cx);
             }))
@@ -2316,6 +2335,7 @@ fn render_composer_notices(
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(6.0))
                         .tip(t("agentSession", "dismissNotice"))
                         .child(icon(ICON_X, 12.0, tokens.text_muted))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -2368,6 +2388,7 @@ fn render_reply_strip(
             .cursor_pointer()
             .rounded(px(4.0))
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(4.0))
             .tip(t("agentSession", "replyJumpTip"))
             .child(
                 div()
@@ -2427,6 +2448,7 @@ fn render_reply_strip(
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg))
+                    .wave_rounded(px(6.0))
                     .tip(t("agentSession", "cancelReply"))
                     .child(icon(ICON_X, 12.0, tokens.text_muted))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2461,6 +2483,7 @@ fn render_legacy_models_toggle(
         .rounded(px(6.0))
         .when(midx == highlight, |row| row.bg(tokens.hover_bg))
         .cursor_pointer()
+        .wave_rounded(px(6.0))
         .flex()
         .items_center()
         .gap(px(8.0))
@@ -2548,6 +2571,7 @@ fn render_model_effort_popover(
                     .rounded(px(6.0))
                     .when(midx == highlight, |row| row.bg(tokens.hover_bg))
                     .cursor_pointer()
+                    .wave_rounded(px(6.0))
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -2780,6 +2804,7 @@ fn render_effort_row(
                 .flex_1()
                 .h_full()
                 .cursor_pointer()
+                .wave_rounded(px(4.0))
                 .tip(ef.label.clone())
                 .on_mouse_down(
                     MouseButton::Left,
@@ -2884,6 +2909,7 @@ fn render_mode_popover(
                 .rounded(px(6.0))
                 .when(i == highlight, |row| row.bg(tokens.hover_bg))
                 .cursor_pointer()
+                .wave_rounded(px(6.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
@@ -2952,6 +2978,7 @@ fn render_more_controls_popover(
             .rounded(px(6.0))
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .flex()
             .items_center()
             .gap(px(8.0))

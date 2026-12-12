@@ -19,6 +19,7 @@ use gpui_component::input::{Input, InputState};
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::SettingsView;
 
@@ -116,6 +117,7 @@ pub(super) fn radio_dot(id: String, selected: bool) -> gpui::Stateful<gpui::Div>
         .rounded_full()
         .border_2()
         .cursor_pointer()
+        .wave_full()
         .border_color(if selected {
             ui::accent()
         } else {
@@ -139,6 +141,7 @@ pub(super) fn dashed_button(id: &'static str, label: &'static str) -> gpui::Stat
         .text_size(ui::font_px(13.0))
         .text_color(ui::text_muted())
         .hover(|el| el.border_color(ui::accent()).text_color(ui::accent()))
+        .wave_rounded(px(6.0))
         .child(label)
 }
 

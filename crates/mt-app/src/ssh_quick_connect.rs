@@ -69,6 +69,7 @@ use crate::project_switcher::{fuzzy_match, next_cursor};
 use crate::ssh_conn::connection_summary;
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 actions!(
     mini_term,
@@ -715,6 +716,7 @@ impl SshQuickPanel {
             .when(!searching, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_secondary()))
+                    .wave_rounded(px(4.0))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
                         // 点之前折着 = 点完展开
@@ -814,6 +816,7 @@ impl SshQuickPanel {
             // 面板底色就是 `bg_overlay`,悬停再刷它等于没刷,改用 `border_subtle`
             // (同命令库浮层)
             .when(!is_cursor, |el| el.hover(|el| el.bg(ui::border_subtle())))
+            .wave_rounded(px(5.0))
             // 悬停把游标挪过来:高亮只有一处,不会「键盘选一行、鼠标悬停另一行」两处亮
             .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                 if *hovered && this.cursor != idx {
@@ -886,6 +889,7 @@ impl SshQuickPanel {
             .text_size(ui::font_px(12.0))
             .text_color(ui::text_secondary())
             .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+            .wave_rounded(px(4.0))
             .child(VectorIcon::new(shapes, px(12.0)).ink(ui::text_secondary()))
             .child(label)
     }
@@ -977,6 +981,7 @@ impl SshQuickPanel {
                         .text_color(ui::accent())
                         .cursor_pointer()
                         .hover(|el| el.bg(ui::accent_subtle()))
+                        .wave_rounded(px(6.0))
                         .child(VectorIcon::new(ICON_PLUS, px(12.0)).ink(ui::accent()))
                         .child(t("terminal", "sshNewConnection"))
                         .on_click(|_: &ClickEvent, window, cx| {
@@ -1008,6 +1013,7 @@ impl SshQuickPanel {
                             .text_color(ui::accent())
                             .cursor_pointer()
                             .hover(|el| el.bg(ui::accent_subtle()))
+                            .wave_rounded(px(6.0))
                             .child(VectorIcon::new(ICON_LINK, px(12.0)).ink(ui::accent()))
                             .child(t("terminal", "sshAssociate"))
                             .on_click(move |_: &ClickEvent, window, cx| {
@@ -1033,6 +1039,7 @@ impl SshQuickPanel {
                                 .hover(|el| {
                                     el.bg(ui::border_subtle()).text_color(ui::text_primary())
                                 })
+                                .wave_rounded(px(6.0))
                                 .child(
                                     VectorIcon::new(ICON_PLUS, px(12.0)).ink(ui::text_secondary()),
                                 )

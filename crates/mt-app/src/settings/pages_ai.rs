@@ -13,6 +13,7 @@ use mt_ai::hook_registry::{self, HookAgent};
 
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::{SettingsView, default_selected_agents};
 use super::widgets::{banner, page_root, section, snippet_file_name, snippet_lines, toggle_row};
@@ -318,6 +319,7 @@ impl SettingsView {
                     .py(px(8.0))
                     .cursor_pointer()
                     .hover(|el| el.bg(ui::border_subtle()))
+                    .wave_rounded(px(4.0))
                     .child(ui::checkbox(
                         SharedString::from(format!("hook-check-{}", reg.agent)),
                         checked,
@@ -470,10 +472,12 @@ impl SettingsView {
                     .flex()
                     .justify_center()
                     .py(px(8.0))
+                    .rounded(px(4.0))
                     .cursor_pointer()
                     .text_size(ui::font_px(13.0))
                     .text_color(ui::text_muted())
                     .hover(|el| el.text_color(ui::accent()))
+                    .wave_rounded(px(4.0))
                     .child(if self.show_snippet {
                         t("settings", "aiHook.collapseSnippet")
                     } else {
@@ -538,6 +542,7 @@ impl SettingsView {
                     .justify_center()
                     .py(px(6.0))
                     .cursor_pointer()
+                    .wave_rounded(px(2.0))
                     .text_size(ui::font_px(11.0))
                     .when(active, |el| {
                         el.text_color(ui::accent()).border_b_2().border_color(ui::accent())

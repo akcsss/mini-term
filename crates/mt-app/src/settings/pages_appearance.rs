@@ -21,6 +21,7 @@ use mt_ui::theme_bridge::{ThemePackListing, ThemeSlot, resolve_theme_pack};
 use crate::i18n::{Locale, t, tr};
 use crate::prompt::Confirm;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::widgets::{
     banner, choice_group, flip_knob, font_family_input, knob_toggle, mini_bar, page_root, section,
@@ -624,6 +625,7 @@ impl SettingsView {
                     .py(px(3.0))
                     .text_size(ui::font_px(11.0))
                     .cursor_pointer()
+                    .wave_rounded(px(3.0))
                     .when(own_bg, |el| el.bg(ui::accent()))
                     .when(inverted, |el| el.text_color(ui::bg_base()))
                     .when(!inverted, |el| {
@@ -867,6 +869,7 @@ impl SettingsView {
             .rounded(px(6.0))
             .border_1()
             .cursor_pointer()
+            .wave_rounded(px(6.0))
             .when(active, |el| {
                 el.border_color(ui::accent()).bg(ui::accent_subtle())
             })
@@ -918,6 +921,7 @@ impl SettingsView {
                             .opacity(0.0)
                             .group_hover(group, |el| el.opacity(1.0))
                             .hover(|el| el.text_color(ui::color_error()))
+                            .wave_tint(px(3.0), ui::color_error())
                             .child("\u{2715}")
                             .on_click(cx.listener({
                                 let theme_id = theme_id.clone();

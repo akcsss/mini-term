@@ -1,4 +1,5 @@
 use super::*;
+use mt_ui::wave::WaveExt as _;
 
 // ─── 渲染 ─────────────────────────────────────────────────────
 
@@ -170,6 +171,7 @@ impl GitPanel {
             .px(px(6.0))
             .rounded(px(4.0))
             .cursor_pointer()
+            .wave_rounded(px(4.0))
             // 先于分支徽章收缩(权重 × 基准宽分摊,权重悬殊 = 几乎只缩它),缩到保底为止
             .map(|el| shrink(el, 1000.0))
             .min_w(px(if repo_icon_only {
@@ -362,6 +364,7 @@ impl GitPanel {
                 .min_w(px(min_width))
                 .cursor_pointer()
                 .hover(|el| el.bg(git_ui::button_hover_bg()))
+                .wave_rounded(px(4.0))
                 .child(lead_icon)
                 .when(!icon_only, |el| {
                     el.child(git_ui::name_pill(

@@ -140,6 +140,7 @@ use gpui::{
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use mt_ui::motion::{MENU_IN, OVERLAY_OUT};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::overlay;
 use crate::overlay_motion::{Presence, RevealOrigin, chrome_style, reveal_box};
@@ -157,8 +158,8 @@ use crate::ui;
 /// `paint_deferred_draws` 按 priority 稳定排序,与嵌套 deferred 的深度预算无关。
 pub const MENU_PRIORITY: usize = 100;
 
-/// 根面板开合的起点小框(宽, 高占终尺寸的比例):贴在光标那个角上的一小块。
-const ROOT_REVEAL_START: (f32, f32) = (0.2, 0.1);
+/// 根面板开合的起点小框(宽, 高占终尺寸的比例):贴在光标那个角上、饱满不碎裂的小框。
+const ROOT_REVEAL_START: (f32, f32) = (0.34, 0.24);
 /// 子面板开合的起点:宽从 0 起、高一开始就是全高 —— 纯横向从父项那一侧飞出来。
 const SUBMENU_REVEAL_START: (f32, f32) = (0.0, 1.0);
 
@@ -1426,14 +1427,19 @@ impl ContextMenu {
             // 禁用项:原版是 `opacity: .4` + hover 不变色
             .when(disabled, |el| el.opacity(0.4))
             .when(!disabled && interactive, |el| {
-                el.cursor_pointer().hover(move |el| {
+                let el = el.cursor_pointer().hover(move |el| {
                     if danger {
                         el.bg(with_alpha(ui::color_error(), 0.15))
                     } else {
                         el.bg(with_alpha(ui::accent(), 0.2))
                             .text_color(ui::text_primary())
                     }
-                })
+                });
+                if danger {
+                    el.wave_tint(px(4.0), ui::color_error())
+                } else {
+                    el.wave_rounded(px(4.0))
+                }
             })
             .when(lit, |el| {
                 if danger {
@@ -1578,34 +1584,35 @@ fn panel_motion(
     (progress, interactive && live)
 }
 
-/// 子面板 `path` 沿祖先链取的进度(链上各层取最小)与「链上每层都朝全开走」。`value`
-/// 取某一层这一帧的进度。不在表里的层按早就开着算。**纯函数**,单测钉语义。
+/// 子面板 `path` 沿祖先链取的进度(链上各层取最小,且保留本层超过 `1.0` 的弹簧过冲)
+/// 与「链上每层都朝全开走」。`value` 取某一层这一帧的进度。不在表里的层按早就开着算。
 fn chain_motion(
     panels: &HashMap<Vec<usize>, Presence>,
     path: &[usize],
     value: impl Fn(&Presence) -> f32,
 ) -> (f32, bool) {
-    (1..=path.len())
+    let (progress, live) = (1..=path.len())
         .filter_map(|depth| panels.get(&path[..depth]))
-        .fold((1.0f32, true), |(progress, live), presence| {
-            (
-                progress.min(value(presence)),
-                live && presence.target_open(),
-            )
-        })
+        .fold((None::<f32>, true), |(progress, live), presence| {
+            let v = value(presence);
+            let next = match progress {
+                Some(p) => p.min(v),
+                None => v,
+            };
+            (Some(next), live && presence.target_open())
+        });
+    (progress.unwrap_or(1.0), live)
 }
 
 /// 子面板容器贴在父项的哪儿(占父项宽度的比例,`left: relative(..)`)。
 ///
-/// 父项在根面板里:恒贴右缘(1.0)。父项在子面板里:那层面板从左缘横向展开 / 收起
-/// (起点宽 0、高全高,见 [`SUBMENU_REVEAL_START`]),画出来的右缘在「左缘 + 宽 × 进度」,
-/// 子面板跟着它走 —— 上一层还在长时就展开下一层、或者两层一起收起时,下一层贴着上一层的
-/// 裁剪窗,不悬在半空。全开时(进度 1)就是原来的右缘。
+/// 父项在根面板里:恒贴右缘(1.0)。父项在子面板里:那层面板从左缘横向展开 / 过冲回缩 / 收起,
+/// 画出来的右缘在「左缘 + 宽 × 进度」,子面板跟着它走 —— 全程贴着上一层的裁剪窗,不悬在半空。
 fn submenu_anchor_x(ancestors: &[usize], panel_progress: f32) -> f32 {
     if ancestors.is_empty() {
         1.0
     } else {
-        panel_progress.clamp(0.0, 1.0)
+        panel_progress.clamp(0.0, 1.12)
     }
 }
 
@@ -1969,7 +1976,8 @@ mod tests {
         assert_eq!(submenu_anchor_x(&[], 0.3), 1.0, "根面板是二维展开,不跟");
         assert_eq!(submenu_anchor_x(&[2], 1.0), 1.0, "全开时就是右缘");
         assert_eq!(submenu_anchor_x(&[2], 0.4), 0.4);
-        assert_eq!(submenu_anchor_x(&[2, 1], 1.5), 1.0, "越界钳住");
+        assert_eq!(submenu_anchor_x(&[2], 1.076), 1.076, "过冲段紧跟膨胀右缘");
+        assert_eq!(submenu_anchor_x(&[2, 1], 1.5), 1.12, "越界钳在 1.12 上限");
     }
 
     /// 选中高亮只认「路径完全相同」的那一项。

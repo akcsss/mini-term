@@ -41,6 +41,7 @@ use crate::modal;
 use crate::settings::SettingsPage;
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 键位提示那几条的 id。前三条照抄 `FirstRunGuide.tsx:36-40`(顺序也一样),后两条
 /// (快速打开、全局搜索)是 GPUI 版补的 —— 找文件、找内容是进了项目之后最先要用的两件事。
@@ -129,6 +130,7 @@ fn enable_hook_link(store: Entity<AppStore>) -> impl IntoElement {
         .text_color(ui::accent())
         .cursor_pointer()
         .hover(|el| el.bg(ui::accent_subtle()))
+        .wave_rounded(px(4.0))
         .child(format!("{} ›", t("app", "firstRun.enableHook")))
         .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             crate::settings::open_settings(store.clone(), Some(SettingsPage::AiHook), window, cx);
@@ -150,6 +152,7 @@ fn add_local_button(store: Entity<AppStore>) -> impl IntoElement {
         .text_color(ui::accent())
         .cursor_pointer()
         .hover(|el| el.bg(ui::accent_muted()))
+        .wave_rounded(px(6.0))
         .child(t("app", "firstRun.addLocal"))
         .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             modal::open_add_project(store.clone(), window, cx);
@@ -171,6 +174,7 @@ fn add_remote_button(store: Entity<AppStore>) -> impl IntoElement {
         .text_color(ui::text_secondary())
         .cursor_pointer()
         .hover(|el| el.border_color(ui::accent()).text_color(ui::accent()))
+        .wave_rounded(px(6.0))
         .child(t("app", "firstRun.addRemote"))
         .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             crate::remote_project::open(store.clone(), None, window, cx);

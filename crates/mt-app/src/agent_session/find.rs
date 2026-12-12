@@ -37,6 +37,7 @@ use mt_ui::tooltip::TooltipExt as _;
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLOSE, icon};
@@ -928,7 +929,9 @@ impl AgentSessionView {
                     },
                 ))
                 .when(enabled, |btn| {
-                    btn.cursor_pointer().hover(move |s| s.bg(tokens.hover_bg))
+                    btn.cursor_pointer()
+                        .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(6.0))
                 })
         };
         let input_focus = self.find_input.read(cx).focus_handle(cx);

@@ -35,6 +35,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::dialog::{Cancel, DialogFooter};
 use gpui_component::input::{Input, InputState, SelectAll};
+use mt_ui::wave::{WaveExt as _, wave_box};
 
 use crate::dialog_host::{self, Dialog};
 use crate::git::ui as git_ui;
@@ -107,16 +108,30 @@ fn footer_with_alt(
         )
     });
     DialogFooter::new()
-        .children(alt)
+        .children(alt.map(|btn| wave_box("footer-alt-wave", btn, px(6.0), None)))
         .children(cancel.map(|cancel| {
-            footer_button("cancel", cancel)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx))
+            wave_box(
+                "footer-cancel-wave",
+                footer_button("cancel", cancel)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx)),
+                px(6.0),
+                None,
+            )
         }))
-        .child(if danger {
-            ok_button.danger()
-        } else {
-            ok_button.primary()
-        })
+        .child(wave_box(
+            "footer-ok-wave",
+            if danger {
+                ok_button.danger()
+            } else {
+                ok_button.primary()
+            },
+            px(6.0),
+            Some(if danger {
+                ui::color_error()
+            } else {
+                ui::bg_base()
+            }),
+        ))
 }
 
 // ─── 防叠开 ───────────────────────────────────────────────────
@@ -277,6 +292,7 @@ pub fn dialog_title(kind: &'static str, title: impl Into<SharedString>) -> impl 
                 .text_color(ui::text_muted())
                 .cursor_pointer()
                 .hover(|el| el.text_color(ui::text_primary()).bg(ui::bg_overlay()))
+                .wave_rounded(px(4.0))
                 .child("✕")
                 .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     close_guarded(kind, window, cx);

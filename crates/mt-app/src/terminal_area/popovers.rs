@@ -423,6 +423,7 @@ impl TerminalArea {
                         // `--bg-hover` 在 ui::Palette 里没有对应项。面板底色就是
                         // `bg_overlay`,悬停再刷它等于没刷,改用 `border_subtle`(同标题栏下拉)
                         .hover(|el| el.bg(ui::border_subtle()))
+                        .wave_rounded(px(2.0))
                         // 悬停看全文(含粘贴多行时的换行);挂着的再补一句为什么跳不了
                         .tip(if pending {
                             SharedString::from(format!(

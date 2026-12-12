@@ -13,6 +13,7 @@ use mt_ai::AgentKind;
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::SettingsView;
 use super::widgets::page_root;
@@ -58,6 +59,7 @@ impl SettingsView {
                     .py(px(8.0))
                     .cursor_pointer()
                     .hover(|el| el.bg(ui::border_subtle()))
+                    .wave_rounded(px(4.0))
                     .child(ui::checkbox(
                         SharedString::from(format!("session-scan-check-{key}")),
                         checked,

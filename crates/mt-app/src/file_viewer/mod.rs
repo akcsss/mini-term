@@ -112,6 +112,7 @@ use crate::i18n::{t, tr};
 use crate::image_lightbox::ImageLightbox;
 use crate::tab_expansion::TAB_WIDTH;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 mod code_copy;
 mod document;
@@ -459,6 +460,7 @@ fn toolbar_outline_button(id: &'static str, label: &'static str) -> gpui::Statef
             el.text_color(ui::text_primary())
                 .border_color(ui::border_strong())
         })
+        .wave_rounded(px(4.0))
         .child(label)
 }
 
@@ -1935,6 +1937,7 @@ impl FileViewer {
                 .px(px(8.0))
                 .text_size(ui::font_px(11.5))
                 .cursor_pointer()
+                .wave_rounded(px(3.0))
                 .when(active && slider.is_none(), |el| el.bg(ui::accent()))
                 .text_color(ink)
                 .child(label)
@@ -2027,8 +2030,11 @@ impl FileViewer {
         } else {
             div()
                 .id("file-viewer-syntax-pack-download")
+                .px(px(4.0))
+                .rounded(px(3.0))
                 .cursor_pointer()
                 .hover(|el| el.text_color(ui::text_primary()))
+                .wave_rounded(px(3.0))
                 .child(t("fileViewer", "syntaxPackDownload"))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                     crate::syntax_pack::request_download(cx);
@@ -2059,8 +2065,11 @@ impl FileViewer {
                 .child(
                     div()
                         .id("file-viewer-syntax-pack-dismiss")
+                        .px(px(4.0))
+                        .rounded(px(3.0))
                         .cursor_pointer()
                         .hover(|el| el.text_color(ui::text_primary()))
+                        .wave_rounded(px(3.0))
                         .child(t("fileViewer", "syntaxPackDismiss"))
                         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                             crate::syntax_pack::dismiss_banner();
@@ -2119,8 +2128,11 @@ impl FileViewer {
                             el.child(
                                 div()
                                     .id("file-viewer-orphan-reload")
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
                                     .cursor_pointer()
                                     .hover(|el| el.text_color(ui::text_primary()))
+                                    .wave_rounded(px(3.0))
                                     .child(t("fileViewer", "reloadDiscard"))
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                         this.reload(window, cx);
@@ -2197,8 +2209,11 @@ impl FileViewer {
                             .child(
                                 div()
                                     .id("file-viewer-remote-reload")
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
                                     .cursor_pointer()
                                     .hover(|el| el.text_color(ui::text_primary()))
+                                    .wave_rounded(px(3.0))
                                     .child(t("fileViewer", "reloadDiscard"))
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                         let Some(current) = this.doc.take_remote_conflict() else {
@@ -2210,8 +2225,11 @@ impl FileViewer {
                             .child(
                                 div()
                                     .id("file-viewer-remote-force-save")
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
                                     .cursor_pointer()
                                     .hover(|el| el.text_color(ui::text_primary()))
+                                    .wave_rounded(px(3.0))
                                     .child(t("fileViewer", "forceSave"))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                         this.save_with_mode(true, cx);
@@ -2251,9 +2269,12 @@ impl FileViewer {
                         .child(
                             div()
                                 .id("file-viewer-reload")
+                                .px(px(4.0))
+                                .rounded(px(3.0))
                                 .when(!self.doc.is_saving(), |el| {
                                     el.cursor_pointer()
                                         .hover(|el| el.text_color(ui::text_primary()))
+                                        .wave_rounded(px(3.0))
                                 })
                                 .when(self.doc.is_saving(), |el| el.opacity(0.5))
                                 .child(t("fileViewer", "reloadDiscard"))
@@ -2267,8 +2288,11 @@ impl FileViewer {
                         .child(
                             div()
                                 .id("file-viewer-compare-disk")
+                                .px(px(4.0))
+                                .rounded(px(3.0))
                                 .cursor_pointer()
                                 .hover(|el| el.text_color(ui::text_primary()))
+                                .wave_rounded(px(3.0))
                                 .child(t("fileViewer", "compareDisk"))
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.compare_with_disk(window, cx);
@@ -2278,8 +2302,11 @@ impl FileViewer {
                         .child(
                             div()
                                 .id("file-viewer-keep-mine")
+                                .px(px(4.0))
+                                .rounded(px(3.0))
                                 .cursor_pointer()
                                 .hover(|el| el.text_color(ui::text_primary()))
+                                .wave_rounded(px(3.0))
                                 .tip(t("fileViewer", "keepMineTip"))
                                 .child(t("fileViewer", "keepMine"))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {

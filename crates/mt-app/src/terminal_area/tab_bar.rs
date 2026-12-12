@@ -113,6 +113,7 @@ pub(super) fn ssh_activity_button(
         .cursor_pointer()
         .when(state.open, |el| el.bg(ui::border_subtle()))
         .hover(|el| el.bg(ui::border_subtle()))
+        .wave_rounded(px(3.0))
         .tip(t("sshActivity", "buttonTip"))
         .on_click(move |_: &ClickEvent, window, cx| {
             // 别冒到 tab 栏的「双击空白处最大化」上
@@ -567,6 +568,7 @@ impl TerminalArea {
                 .max_w(px(TAB_CHIP_MAX_W))
                 .rounded(px(TAB_CHIP_ROUND))
                 .cursor_pointer()
+                .wave_rounded(px(TAB_CHIP_ROUND))
                 // 描边**三态都占位**,只换颜色:只给激活态加 border 会让未激活
                 // 的 chip 内容区少 2px,切 tab 时整条 tab 栏横跳一下
                 .border_1()
@@ -758,6 +760,7 @@ impl TerminalArea {
                         .rounded(px(3.0))
                         .text_color(ui::text_muted())
                         .hover(|el| el.bg(ui::bg_overlay()).text_color(ui::color_error()))
+                        .wave_tint(px(3.0), ui::color_error())
                         // × **始终占位**,只是平时透明:靠 `when` 把它整个摘掉
                         // 的话,鼠标一进 chip 就多出 14+6px、标题当场被挤窄,
                         // 长标题还会在悬停的一瞬间换一次省略位置
@@ -878,6 +881,7 @@ impl TerminalArea {
                 el.bg(ui::with_alpha(ui::text_muted(), 0.12))
                     .text_color(ui::accent())
             })
+            .wave_rounded(px(TAB_CHIP_ROUND))
             // 左键单击直接弹「终端 / AI 会话 (GUI) / AI 启动器」胶囊分组菜单；
             // 仅剩唯一选项时（如远程项目单 shell）直开，不多点一下。
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -996,6 +1000,7 @@ impl TerminalArea {
                 .cursor_pointer()
                 .opacity(0.6)
                 .hover(|el| el.opacity(1.0).bg(ui::border_subtle()))
+                .wave_rounded(px(3.0))
                 .child(VectorIcon::new(shapes, px(CTRL_ICON)).ink(ui::text_muted()))
         };
         // 终端内查找:与 marker 按钮同一道「有 pty 才画」的闸
@@ -1079,6 +1084,7 @@ impl TerminalArea {
                 .cursor_pointer()
                 .text_color(ui::text_muted())
                 .hover(|el| el.text_color(ui::accent()).bg(ui::border_subtle()))
+                .wave_rounded(px(3.0))
                 // 两颗键帽取自键位表此刻生效的那份(用户改键 / mac 的 ⌘ 都跟着走)
                 .tip(tr!(
                     "paneGroup",
@@ -1217,6 +1223,7 @@ impl TerminalArea {
                             .bg(ui::border_subtle())
                             .text_color(ui::color_error())
                     })
+                    .wave_tint(px(3.0), ui::color_error())
                     .tip(tr!(
                         "paneGroup",
                         "closePaneTooltip",

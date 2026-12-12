@@ -78,6 +78,7 @@ use crate::prompt::{Confirm, autofocus, close_guarded, kind, open_guarded};
 use crate::ssh_conn::{SshGroupBucket, build_group_buckets, connection_summary};
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 面板宽度(原版 `w-[720px]`)。
 pub(crate) const PANEL_W: f32 = 720.0;
@@ -183,6 +184,7 @@ pub(crate) fn sidebar_row_with(
         .py(px(6.0))
         .rounded(px(4.0))
         .cursor_pointer()
+        .wave_rounded(px(4.0))
         .text_size(ui::font_px(13.0))
         .when(active, |el| {
             el.bg(ui::bg_overlay()).text_color(ui::text_primary())
@@ -232,10 +234,14 @@ pub(crate) fn bucket_header(
         .flex()
         .items_center()
         .gap(px(6.0))
+        .px(px(4.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
         .cursor_pointer()
         .text_size(ui::font_px(11.0))
         .text_color(ui::text_muted())
         .hover(|el| el.text_color(ui::text_primary()))
+        .wave_rounded(px(4.0))
         .child(
             div()
                 .w(px(12.0))
@@ -302,6 +308,7 @@ pub(crate) fn panel_header(
                         .when(closable, |el| {
                             el.cursor_pointer()
                                 .hover(|el| el.text_color(ui::text_primary()).bg(ui::bg_overlay()))
+                                .wave_rounded(px(4.0))
                         })
                         .child("✕")
                         .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -370,6 +377,7 @@ pub(crate) fn add_conn_button(
         .text_size(ui::font_px(13.0))
         .text_color(ui::text_muted())
         .hover(|el| el.border_color(ui::accent()).text_color(ui::accent()))
+        .wave_rounded(px(6.0))
         .child(label.into())
 }
 
@@ -2075,6 +2083,7 @@ fn render_row(state: &Entity<SshPanel>, conn: &SshConnection, frame: &Frame) -> 
     let card = conn_card(SharedString::from(format!("ssh-row-{id}")), false)
         .when(is_source, |el| el.opacity(0.4))
         .cursor_pointer()
+        .wave_rounded(px(6.0))
         .on_drag(DragSshConn(id.clone()), {
             let state = state.clone();
             move |item: &DragSshConn, _offset, _window: &mut Window, cx: &mut App| {
@@ -2204,9 +2213,11 @@ fn copyable_name(state: &Entity<SshPanel>, conn: &SshConnection, just_copied: bo
             name_line()
                 .id(SharedString::from(format!("ssh-name-{id}")))
                 .min_w(px(0.0))
+                .rounded(px(3.0))
                 .cursor_pointer()
                 .when(just_copied, |el| el.text_color(ui::accent()))
                 .hover(|el| el.text_color(ui::accent()))
+                .wave_rounded(px(3.0))
                 .child(conn.name.clone())
                 .on_click({
                     let state = state.clone();
@@ -2493,7 +2504,11 @@ fn system_ssh_toggle(state: &Entity<SshPanel>, checked: bool) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
+        .px(px(4.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
         .cursor_pointer()
+        .wave_rounded(px(4.0))
         .child(ui::checkbox("ssh-use-system-ssh-check", checked))
         .child(
             div()

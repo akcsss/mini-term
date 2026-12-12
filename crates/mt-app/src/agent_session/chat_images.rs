@@ -28,6 +28,7 @@ use crate::i18n::{t, tr};
 use crate::image_lightbox::{ImageLightbox, ImageLightboxEvent, LightboxActions, LightboxGallery};
 use crate::notify::ToastKind;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{ICON_CHECK, ICON_COPY, ICON_EXTERNAL_LINK, ICON_IMAGE, icon};
@@ -248,6 +249,7 @@ impl ChatMarkdownImage {
             .text_size(self.typo.ui_size())
             .text_color(tokens.text_muted)
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(4.0))
             .tip(detail)
             .child(icon(ICON_IMAGE, 14.0, tokens.text_subtle))
             .child(div().min_w_0().truncate().child(label))
@@ -292,6 +294,7 @@ impl ChatMarkdownImage {
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(tokens.text_strong)
                 .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(6.0))
                 .child(label)
         };
         let primary = if https {
@@ -371,6 +374,7 @@ impl ChatMarkdownImage {
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(tokens.hover_bg))
+                            .wave_rounded(px(6.0))
                             .tip(copy_tip)
                             .child(icon(
                                 if copied { ICON_CHECK } else { ICON_COPY },
@@ -452,6 +456,7 @@ impl RenderOnce for ChatMarkdownImage {
             .border_1()
             .border_color(tokens.border_soft)
             .cursor_pointer()
+            .wave_rounded(px(6.0))
             .tip(self.image.label())
             // 框上的选择器是按图定位的 id（B5 E2E 测试用）；「正文里有没有画成图」另挂在图本身上（B6b 测试用）
             .child(
@@ -548,6 +553,7 @@ impl RenderOnce for ChatMermaid {
                     .border_1()
                     .border_color(self.tokens.border_soft)
                     .cursor_pointer()
+                    .wave_rounded(px(6.0))
                     .child(
                         img(ImageSource::Render(data))
                             .size_full()

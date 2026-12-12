@@ -81,7 +81,8 @@ impl GitPanel {
                     "verifyRepository",
                     repo = unknown.repo
                 )))
-                .child(
+                .child(mt_ui::wave::wave_box(
+                    "verify-remote-write-wave",
                     crate::prompt::footer_button(
                         "verify-remote-write",
                         t("gitHistory", "verifyWrite"),
@@ -89,8 +90,11 @@ impl GitPanel {
                     .on_click(
                         cx.listener(|this, _, window, cx| this.verify_remote_write(window, cx)),
                     ),
-                )
-                .child(
+                    px(6.0),
+                    None,
+                ))
+                .child(mt_ui::wave::wave_box(
+                    "abandon-remote-write-wave",
                     crate::prompt::footer_button(
                         "abandon-remote-write",
                         t("gitHistory", "abandonAction"),
@@ -98,7 +102,9 @@ impl GitPanel {
                     .on_click(
                         cx.listener(|this, _, window, cx| this.abandon_remote_write(window, cx)),
                     ),
-                );
+                    px(6.0),
+                    None,
+                ));
         }
         let blockers = if self.selected_repo.is_empty() {
             context.recovery_blockers_in_scope()
@@ -123,7 +129,8 @@ impl GitPanel {
                     project = name,
                     repo = blocker.write.repo
                 )))
-                .child(
+                .child(mt_ui::wave::wave_box(
+                    "recovery-owner-project-wave",
                     crate::prompt::footer_button(
                         "recovery-owner-project",
                         tr!("gitHistory", "goToRecoveryProject", project = name),
@@ -131,7 +138,9 @@ impl GitPanel {
                     .on_click(move |_, _, cx| {
                         store.update(cx, |store, cx| store.set_active_project(&owner, cx))
                     }),
-                );
+                    px(6.0),
+                    None,
+                ));
         }
         any.then(|| controls.into_any_element())
     }

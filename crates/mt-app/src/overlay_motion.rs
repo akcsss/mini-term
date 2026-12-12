@@ -10,7 +10,7 @@
 //!    长出来的浮层)。内容按最终尺寸排好,框体(底色 / 边框 / 阴影)按插值矩形画,内容只被
 //!    同样大小的裁剪窗露出来 —— 全程不透明、不重排;
 //! 3. [`slide_down_box`]:页面中部的弹窗(弹窗宿主的全部弹窗 + 用量统计)整块从窗口顶边
-//!    滑落、向上收回。内容按最终尺寸排好,整块平移,不裁切;
+//!    滑落、向上收回。内容按最终尺寸排好,整块平移,不裁切、不改透明度;
 //! 4. [`linger`]:离场托管。日期选择器 / 图片浮层的宿主收到关闭事件就 drop 实体,退场动画
 //!    没处播;关闭那一刻把实体交给这里多活一个退场时长,由根视图挂着画完。
 //!
@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, AnyView, App, AppContext, Bounds, ContentMask, DispatchPhase, Div, Element,
     ElementId, Entity, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Refineable as _, Render, ScrollEvent, Size, Style, Styled,
-    Window, div, point, px, size,
+    Interactivity, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, Refineable as _, Render, ScrollEvent, Size, Style,
+    Styled, Window, div, point, px, size,
 };
 use mt_ui::motion::{TransitionSpec, animations_enabled, ease};
 
@@ -145,31 +145,55 @@ impl Presence {
 
 // ─── 纯数:插值矩形 ───────────────────────────────────────────
 
-/// 开合进度 `progress`(0 = 收起,1 = 全开,已缓动)下框体该画成什么矩形。
+/// 开合进度 `progress`(0 = 收起,1 = 全开,可含弹簧过冲 > 1.0)下框体该画成什么矩形。
 ///
 /// - `origin`:原点,**相对 `target` 左上角**的像素坐标,钳进终矩形;
 /// - `start`:起点小框的宽、高占终尺寸的比例(0..1)。
 ///
-/// 起点是以原点为中心的小框,整体平移进终矩形里(贴边的原点 —— 菜单的光标角 —— 不会让
-/// 小框悬在框外);之后四条边各自线性插值到终矩形的四条边。原点在顶边、起点高为 0 时就是
-/// `popover_reveal::reveal_rect` 那条「从顶边往下长」;起点宽为 0、高为 1 时是纯横向展开。
+/// 展开段(`0..=1`):起点是以原点为中心的小框,整体平移进终矩形里(贴边的原点 —— 菜单的光标角 ——
+/// 不会让小框悬在框外);之后四条边各自线性插值到终矩形的四条边。
+///
+/// 过冲段(`progress > 1.0`,配合 `Easing::SpringPop` 峰值约 `1.064`,落在 5%~10% 区间):
+/// 锚点 `origin` 保持不动,参与展开的轴按 `over = (progress - 1.0).min(MAX_REVEAL_OVERSHOOT)`
+/// 向远离原点方向等比外扩至 `100% + over`,随后顺滑回缩回 `target`。
 pub fn reveal_rect_at(
     progress: f32,
     target: FrameRect,
     origin: (f32, f32),
     start: (f32, f32),
 ) -> FrameRect {
-    let p = progress.clamp(0.0, 1.0);
-    if p >= 1.0 {
-        // 全开时就是终矩形本身(免得浮点误差让框体差出零点几像素)
+    /// 过冲安全上限(+12%),防止异常进度把框体拉飞。
+    const MAX_REVEAL_OVERSHOOT: f32 = 0.12;
+    let p = progress.max(0.0);
+    if (p - 1.0).abs() < 1e-5 {
+        // 终态精确返回终矩形本身(免得浮点误差让框体差出零点几像素)
         return target;
     }
     let w = target.width.max(0.0);
     let h = target.height.max(0.0);
-    let start_w = w * start.0.clamp(0.0, 1.0);
-    let start_h = h * start.1.clamp(0.0, 1.0);
     let ox = origin.0.clamp(0.0, w);
     let oy = origin.1.clamp(0.0, h);
+    if p > 1.0 {
+        let over = (p - 1.0).min(MAX_REVEAL_OVERSHOOT);
+        let (left, right) = if start.0 < 1.0 - 1e-5 {
+            (-ox * over, w + (w - ox) * over)
+        } else {
+            (0.0, w)
+        };
+        let (top, bottom) = if start.1 < 1.0 - 1e-5 {
+            (-oy * over, h + (h - oy) * over)
+        } else {
+            (0.0, h)
+        };
+        return FrameRect {
+            left: target.left + left,
+            top: target.top + top,
+            width: right - left,
+            height: bottom - top,
+        };
+    }
+    let start_w = w * start.0.clamp(0.0, 1.0);
+    let start_h = h * start.1.clamp(0.0, 1.0);
     let left0 = (ox - start_w / 2.0).clamp(0.0, w - start_w);
     let top0 = (oy - start_h / 2.0).clamp(0.0, h - start_h);
     let right0 = left0 + start_w;
@@ -184,6 +208,103 @@ pub fn reveal_rect_at(
         width: right - left,
         height: bottom - top,
     }
+}
+
+/// 浮层展开与过冲全程的内容弹性微随动(像素偏移 `(dx, dy)`):
+///
+/// 全程使用以 `progress = 1.0` 为中心的 `tanh` 光滑函数(`C∞` 连续):
+/// - 展开段(`0..1`):内容偏向锚点轻收最多 `2.5..9px`,随着框体展开顺滑涌向终位,不切字;
+/// - 穿越 `1.0` 时无任何速度断层(彻底消除「前半程静止、过 1.0 突然甩出」的突兀感);
+/// - 过冲段(`>1.0`):顺着惯性轻柔多送约 `1~2px`,再与框体同步优雅收稳回 `(0, 0)`。
+/// - 不参与展开的轴(`start >= 1.0`)与锚点正好居中的轴严格为 `0.0`。
+pub fn reveal_content_shift(
+    progress: f32,
+    target: FrameRect,
+    origin: (f32, f32),
+    start: (f32, f32),
+) -> (f32, f32) {
+    let p = progress.max(0.0);
+    if (p - 1.0).abs() < 1e-4 {
+        return (0.0, 0.0);
+    }
+    let u = p - 1.0;
+    let axis = |dim: f32, orig: f32, start_ratio: f32| -> f32 {
+        if start_ratio >= 1.0 - 1e-5 || dim <= 1e-3 {
+            return 0.0;
+        }
+        let clamped_orig = orig.clamp(0.0, dim);
+        let dir = ((dim * 0.5 - clamped_orig) / (dim * 0.5)).clamp(-1.0, 1.0);
+        if dir.abs() < 1e-4 {
+            return 0.0;
+        }
+        let cap = (dim * 0.045).clamp(2.5, 9.0);
+        let slope = (dim * 0.14).clamp(14.0, 26.0);
+        dir * cap * ((slope * u) / cap).tanh()
+    };
+    (
+        axis(target.width, origin.0, start.0),
+        axis(target.height, origin.1, start.1),
+    )
+}
+
+/// 浮层边缘平滑显形 / 消隐的不透明度(`0..0.36` 经 smoothstep 过渡 `0.0 → 1.0`,
+/// `>= 0.36` 恒返回 `1.0`):
+///
+/// - 展开最前两三帧从锚点轻盈浮现,告别实心硬块啪地闪出;
+/// - 收回末段随小框收拢同步融化消失,彻底根除「最后一小块卡顿后凭空蒸发」;
+/// - 主体展开、过冲回缩与静止全开态恒为 `1.0`,零透明度开销且逐像素不变。
+pub fn reveal_edge_opacity(progress: f32) -> f32 {
+    const FADE_EDGE: f32 = 0.36;
+    let p = progress.max(0.0);
+    if p >= FADE_EDGE {
+        return 1.0;
+    }
+    let u = (p / FADE_EDGE).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// 在不新增 Taffy 布局节点、不插额外 hitbox 的前提下,对子树 prepaint 施加整层透明度
+/// (`alpha >= 1.0` 时直接透传,零开销)。
+pub(crate) fn with_opacity_prepaint<R>(
+    alpha: f32,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut Window, &mut App) -> R,
+) -> R {
+    if alpha >= 1.0 - 1e-4 {
+        return f(window, cx);
+    }
+    let mut layer = Interactivity::default();
+    layer.base_style.opacity = Some(alpha);
+    layer.prepaint(
+        None,
+        None,
+        bounds,
+        bounds.size,
+        window,
+        cx,
+        |_, _, _, window, cx| f(window, cx),
+    )
+}
+
+/// 在不新增布局节点的前提下,对框体与子内容整层绘制施加透明度(`alpha >= 1.0` 时直接透传)。
+pub(crate) fn with_opacity_paint(
+    alpha: f32,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut Window, &mut App),
+) {
+    if alpha >= 1.0 - 1e-4 {
+        f(window, cx);
+        return;
+    }
+    let mut layer = Interactivity::default();
+    layer.base_style.opacity = Some(alpha);
+    layer.paint(None, None, bounds, None, window, cx, |_, window, cx| {
+        f(window, cx);
+    });
 }
 
 fn rect_of(bounds: Bounds<Pixels>) -> FrameRect {
@@ -240,6 +361,7 @@ pub struct RevealBox {
     chrome: Option<Style>,
     interactive: bool,
     pass_secondary: bool,
+    passthrough: bool,
     occlude_native: bool,
 }
 
@@ -254,6 +376,7 @@ pub fn reveal_box(child: impl IntoElement, progress: f32) -> RevealBox {
         chrome: None,
         interactive: true,
         pass_secondary: false,
+        passthrough: false,
         occlude_native: false,
     }
 }
@@ -295,6 +418,13 @@ impl RevealBox {
     /// 框体上那块 hitbox 换成了不挡后面的那种,框体里的内容若自己挂着右键监听,也会收到这一下。
     pub fn pass_secondary_clicks(mut self, pass: bool) -> Self {
         self.pass_secondary = pass;
+        self
+    }
+
+    /// `true` = 纯展示提示层(如侧边栏悬停文字标签):无论开合还是退场都不插入 `BlockMouse`
+    /// hitbox,绝不挡住底层元素的点击与悬停。
+    pub fn passthrough(mut self, passthrough: bool) -> Self {
+        self.passthrough = passthrough;
         self
     }
 
@@ -391,7 +521,10 @@ impl Element for RevealBox {
         };
         let rect = reveal_rect_at(self.progress, target, origin, self.start);
         let frame = bounds_of(rect);
-        let settled = self.interactive && self.progress >= 1.0;
+        let settled = self.interactive && (self.progress - 1.0).abs() < 1e-4;
+        // 全程 C∞ 连续内容微随动:与框体同步从锚点轻柔涌出、过冲呼吸 1~2px 再归零,零断层、零重排
+        let (dx, dy) = reveal_content_shift(self.progress, target, origin, self.start);
+        let content_shift = point(px(dx), px(dy));
         let mask = (!settled).then(|| {
             let border = self
                 .chrome
@@ -407,22 +540,30 @@ impl Element for RevealBox {
             });
             bounds_of(inset_edges(rect, l, t, r, b))
         });
-        if self.interactive {
+        if self.interactive && !self.passthrough {
             // 垫在内容底下、按**终尺寸**拦:展开途中还没露出来的那块也不算「点外」
             window.insert_hitbox(bounds, HitboxBehavior::BlockMouse);
         }
-        match mask {
+        let has_shift = dx.abs() > 1e-3 || dy.abs() > 1e-3;
+        let edge_alpha = reveal_edge_opacity(self.progress);
+        with_opacity_prepaint(edge_alpha, frame, window, cx, |window, cx| match mask {
             Some(mask) => {
                 window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                    self.child.prepaint(window, cx);
+                    if has_shift {
+                        window.with_element_offset(content_shift, |window| {
+                            self.child.prepaint(window, cx);
+                        });
+                    } else {
+                        self.child.prepaint(window, cx);
+                    }
                 });
             }
             None => {
                 self.child.prepaint(window, cx);
             }
-        }
+        });
         let mut secondary_passthrough = None;
-        if !self.interactive {
+        if !self.interactive && !self.passthrough {
             // 盖在内容上面:正在收的浮层不再接任何悬停与点击。放行右键时换成不挡后面的那种,
             // 主键由 paint 里挂的监听吞掉(见 `swallow_all_but_secondary`)
             if self.pass_secondary {
@@ -455,27 +596,35 @@ impl Element for RevealBox {
             swallow_all_but_secondary(hitbox, window);
         }
         let mask = prepaint.mask;
+        let frame = prepaint.frame;
+        let edge_alpha = reveal_edge_opacity(self.progress);
         let child = &mut self.child;
-        let mut paint_child = |window: &mut Window, cx: &mut App| match mask {
-            Some(mask) => window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                child.paint(window, cx);
-            }),
-            None => {
-                child.paint(window, cx);
+        let chrome = self.chrome.as_ref();
+        let progress = self.progress;
+        with_opacity_paint(edge_alpha, frame, window, cx, |window, cx| {
+            let mut paint_child = |window: &mut Window, cx: &mut App| match mask {
+                Some(mask) => {
+                    window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                        child.paint(window, cx);
+                    })
+                }
+                None => {
+                    child.paint(window, cx);
+                }
+            };
+            let Some(chrome) = chrome else {
+                paint_child(window, cx);
+                return;
+            };
+            let mut style = chrome.clone();
+            let strength = progress.clamp(0.0, 1.0);
+            for shadow in style.box_shadow.iter_mut() {
+                shadow.color.a *= strength;
             }
-        };
-        let Some(chrome) = self.chrome.as_ref() else {
-            paint_child(window, cx);
-            return;
-        };
-        let mut style = chrome.clone();
-        let strength = self.progress.clamp(0.0, 1.0);
-        for shadow in style.box_shadow.iter_mut() {
-            shadow.color.a *= strength;
-        }
-        // 底色 + 阴影 → 内容(裁剪窗内)→ 边框压在最上面(`Style::paint` 的顺序,与 div 自己画
-        // 同一条路径,全开时与不包这一层逐像素相同)
-        style.paint(prepaint.frame, window, cx, paint_child);
+            // 底色 + 阴影 → 内容(裁剪窗内)→ 边框压在最上面(`Style::paint` 的顺序,与 div 自己画
+            // 同一条路径,全开时与不包这一层逐像素相同)
+            style.paint(frame, window, cx, paint_child);
+        });
     }
 }
 
@@ -483,13 +632,15 @@ impl Element for RevealBox {
 /// 面板底缘投影在窗口顶边露出一道黑边。
 const SLIDE_SHADOW_CLEARANCE: f32 = 24.0;
 
-/// 弹窗面板「从上往下滑入 / 从下往上收回」这一帧的纵向位移(逻辑像素,<= 0)。
+/// 弹窗面板「从上往下滑入 / 从下往上收回」这一帧的纵向位移(逻辑像素)。
 ///
 /// - `progress = 0.0`:面板底边退到视口顶边之上(含阴影余量),画面里完全不可见;
-/// - `progress = 1.0`:严格归零,落位与未包动画逐像素一致。
+/// - `progress = 1.0`:严格归零,落位与未包动画逐像素一致;
+/// - 配合 `SHEET_IN (460ms EaseDrawer)` 与 `SHEET_OUT (280ms EaseExit)`,全程单调丝滑,
+///   不猛砸不反弹、收起不在顶边卡顿。
 pub fn slide_down_offset(progress: f32, target: FrameRect) -> f32 {
     let p = progress.clamp(0.0, 1.0);
-    if p >= 1.0 {
+    if (p - 1.0).abs() < 1e-5 {
         return 0.0;
     }
     let travel = (target.top + target.height).max(0.0) + SLIDE_SHADOW_CLEARANCE;
@@ -499,7 +650,7 @@ pub fn slide_down_offset(progress: f32, target: FrameRect) -> f32 {
 /// 整块面板「从上往下滑入 / 从下往上滑出」外壳。用 [`slide_down_box`] 构造。页面中部的
 /// 弹窗(弹窗宿主的全部弹窗、用量统计)都用它,配 `SHEET_IN` / `SHEET_OUT`。
 ///
-/// 布局按最终尺寸排好(零重排、内容全程不透明也不横向裁切);`prepaint` 经
+/// 布局按最终尺寸排好(零重排、内容全程不透明也不裁切);`prepaint` 经
 /// `window.with_element_offset` 将整块面板与内部全部交互坐标统一沿 Y 轴平移,
 /// 框体底色 / 边框 / 圆角 / 阴影按平移后的真实矩形绘制。
 pub struct SlideDownBox {
@@ -720,7 +871,7 @@ impl Render for ExitStash {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mt_ui::motion::{Easing, OVERLAY_IN, OVERLAY_OUT};
+    use mt_ui::motion::{OVERLAY_IN, OVERLAY_OUT};
 
     fn target() -> FrameRect {
         FrameRect {
@@ -731,12 +882,16 @@ mod tests {
         }
     }
 
-    /// 顶边中点 + 起点 10% 宽 0 高:与 `popover_reveal::reveal_rect` 原点居中时逐值相同。
+    /// 顶边中点 + 与 `popover_reveal` 相同起点比例:展开段与弹簧过冲段均逐值相同。
     #[test]
     fn 顶边中点展开与_popover_reveal_同一语言() {
-        for step in 0..=20 {
+        let start = (
+            crate::popover_reveal::REVEAL_START_W,
+            crate::popover_reveal::REVEAL_START_H,
+        );
+        for step in 0..=22 {
             let p = step as f32 / 20.0;
-            let ours = reveal_rect_at(p, target(), (200.0, 0.0), (0.10, 0.0));
+            let ours = reveal_rect_at(p, target(), (200.0, 0.0), start);
             let theirs = crate::popover_reveal::reveal_rect(p, target(), 200.0);
             assert!((ours.left - theirs.left).abs() < 1e-3, "{p}");
             assert!((ours.width - theirs.width).abs() < 1e-3, "{p}");
@@ -768,11 +923,29 @@ mod tests {
             prev = rect;
         }
         assert_eq!(reveal_rect_at(1.0, t, (400.0, 300.0), (0.2, 0.1)), t);
-        assert_eq!(
-            reveal_rect_at(3.0, t, (0.0, 0.0), (0.0, 0.0)),
-            t,
-            "越界进度钳住"
+        // 过冲段(1.075):锚角(右下角)不动,向远离锚点方向精确膨出 7.5%,再回缩到终矩形
+        let over = reveal_rect_at(1.075, t, (400.0, 300.0), (0.2, 0.1));
+        assert!(
+            ((over.left + over.width) - (t.left + t.width)).abs() < 1e-3,
+            "右下锚角不动"
         );
+        assert!(
+            ((over.top + over.height) - (t.top + t.height)).abs() < 1e-3,
+            "右下锚角不动"
+        );
+        assert!(
+            (over.width - t.width * 1.075).abs() < 1e-2,
+            "宽精准膨出 7.5%: {}",
+            over.width
+        );
+        assert!(
+            (over.height - t.height * 1.075).abs() < 1e-2,
+            "高精准膨出 7.5%: {}",
+            over.height
+        );
+        // 异常超大过冲被安全封顶在 +12%
+        let capped = reveal_rect_at(3.0, t, (0.0, 0.0), (0.0, 0.0));
+        assert!((capped.width - t.width * 1.12).abs() < 1e-2);
     }
 
     /// 起点宽 0、高 1:纯横向展开(子菜单从父项那一侧飞出),高度全程不变。
@@ -812,7 +985,7 @@ mod tests {
         assert_eq!(p.value_at(t0 + OVERLAY_IN.duration), 1.0);
         assert!(!p.running_at(t0 + OVERLAY_IN.duration), "播完就不再要帧");
 
-        let mid = t0 + OVERLAY_IN.duration / 4;
+        let mid = t0 + OVERLAY_IN.duration / 6;
         let before = p.value_at(mid);
         assert!(before > 0.0 && before < 1.0);
         p.retarget(0.0, mid, true);
@@ -832,7 +1005,7 @@ mod tests {
         assert!(q.mounted_at(t0) && !q.running_at(t0));
         q.retarget(0.0, t0, true);
         let half = t0 + OVERLAY_OUT.duration / 2;
-        let expected = 1.0 - ease(Easing::EaseOverlayOut, 0.5);
+        let expected = 1.0 - ease(OVERLAY_OUT.easing, 0.5);
         assert!((q.value_at(half) - expected).abs() < 1e-4);
 
         // 总开关关掉:直接到位
@@ -844,7 +1017,7 @@ mod tests {
         assert_eq!(r.remaining_at(t0), Duration::ZERO);
     }
 
-    /// 整块从顶边滑落/收回:起点底边彻底藏在视口顶边之外,终点严格归零,全程单调。
+    /// 整块从顶边滑落/收回:起点底边彻底藏在视口顶边之外,终点严格归零,全程单调不过冲。
     #[test]
     fn 顶边整块滑落端点精确且单调() {
         let t = FrameRect {
@@ -859,7 +1032,7 @@ mod tests {
             "起点面板底边必须完全藏在视口顶边之上: offset={at0}"
         );
         assert_eq!(slide_down_offset(1.0, t), 0.0, "终点严格归零");
-        assert_eq!(slide_down_offset(2.0, t), 0.0, "越界上限钳住");
+        assert_eq!(slide_down_offset(1.2, t), 0.0, "越界上限严格钳零不砸底");
         assert_eq!(slide_down_offset(-0.5, t), at0, "越界下限钳住");
 
         let mut prev = at0;
@@ -868,6 +1041,45 @@ mod tests {
             assert!(cur >= prev, "下滑必须单调向 0 收敛: {prev} -> {cur}");
             prev = cur;
         }
+    }
+
+    /// 内容随动在 `p = 1.0` 左右完全连续无拐点,不参与展开的轴与居中锚点轴为零。
+    #[test]
+    fn 内容随动全程连续无断层() {
+        let t = target();
+        // 左上角展开:p<1 轻收为负,p=1 严格归零,p>1 轻送为正且限幅
+        let (x0, y0) = reveal_content_shift(0.0, t, (0.0, 0.0), (0.34, 0.24));
+        assert!(x0 < 0.0 && x0 >= -9.0 && y0 < 0.0 && y0 >= -9.0);
+        assert_eq!(
+            reveal_content_shift(1.0, t, (0.0, 0.0), (0.34, 0.24)),
+            (0.0, 0.0)
+        );
+        let (x_over, y_over) = reveal_content_shift(1.064, t, (0.0, 0.0), (0.34, 0.24));
+        assert!(x_over > 0.0 && x_over < 3.0 && y_over > 0.0 && y_over < 3.0);
+        // p = 1.0 左右对称一阶导数相等(无突变)
+        let eps = 1e-3;
+        let (xm, ym) = reveal_content_shift(1.0 - eps, t, (0.0, 0.0), (0.34, 0.24));
+        let (xp, yp) = reveal_content_shift(1.0 + eps, t, (0.0, 0.0), (0.34, 0.24));
+        assert!((xm + xp).abs() < 1e-4 && (ym + yp).abs() < 1e-4);
+        // 顶边中点展开:水平不偏、垂直随动
+        let (cx, cy) = reveal_content_shift(1.064, t, (200.0, 0.0), (0.26, 0.0));
+        assert_eq!(cx, 0.0);
+        assert!(cy > 0.0 && cy < 3.0);
+        // 纯横向子菜单(start.1 = 1.0):纵向严格不动
+        let (sx, sy) = reveal_content_shift(1.064, t, (0.0, 150.0), (0.0, 1.0));
+        assert!(sx > 0.0 && sy == 0.0);
+    }
+
+    /// 边缘透明柔显/消隐:端点精确,主体与过冲段严格 1.0。
+    #[test]
+    fn 边缘透明只在收尾极短区间平滑过渡() {
+        assert_eq!(reveal_edge_opacity(-0.1), 0.0);
+        assert_eq!(reveal_edge_opacity(0.0), 0.0);
+        let mid = reveal_edge_opacity(0.18);
+        assert!((mid - 0.5).abs() < 1e-4, "中点恰为 smoothstep 0.5: {mid}");
+        assert_eq!(reveal_edge_opacity(0.36), 1.0);
+        assert_eq!(reveal_edge_opacity(1.0), 1.0);
+        assert_eq!(reveal_edge_opacity(1.07), 1.0);
     }
 
     /// 退场中的框体压在一块铺满窗口的「底下的元素」上,两边都挂左右键的按下监听,记下谁收到了。

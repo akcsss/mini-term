@@ -35,6 +35,7 @@ use super::git_gutter::{EditorGeometry, ICON_CLOSE};
 use super::{DocumentSource, FileViewer};
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 注解文字字号(编辑器正文 13px,注解小一号)。
 const FONT_SIZE: f32 = 12.0;
@@ -665,6 +666,7 @@ impl FileViewer {
                         .rounded(px(4.0))
                         .cursor_pointer()
                         .hover(|el| el.bg(ui::bg_elevated()))
+                        .wave_rounded(px(4.0))
                         .tip(t("gitGutter", "dismiss"))
                         .child(VectorIcon::new(ICON_CLOSE, px(14.0)).ink(color))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {

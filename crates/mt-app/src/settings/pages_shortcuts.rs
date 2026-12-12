@@ -40,6 +40,7 @@ use crate::hotkeys::{self, HotkeyDef, Overrides, Owner, Platform, Recorded, Verd
 use crate::i18n::{t, tr};
 use crate::overlay;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::widgets::page_root;
 use super::{SettingsPage, SettingsView};
@@ -228,6 +229,7 @@ impl SettingsView {
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .hover(|el| el.opacity(0.7))
+                .wave_rounded(px(4.0))
                 .child(match label {
                     Some(label) => ui::kbd(label),
                     None => {
@@ -246,8 +248,11 @@ impl SettingsView {
                 .flex_none()
                 .text_size(ui::font_px(11.0))
                 .text_color(ui::text_muted())
+                .px(px(4.0))
+                .rounded(px(3.0))
                 .cursor_pointer()
                 .hover(|el| el.text_color(ui::accent()))
+                .wave_rounded(px(3.0))
                 .child(t("settings", "shortcuts.resetOne"))
                 .on_click(cx.listener(move |this, _, _window, cx| {
                     this.reset_hotkey(id, cx);

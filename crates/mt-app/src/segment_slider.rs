@@ -133,10 +133,10 @@ impl SliderState {
 }
 
 /// 这条补间这一刻还在**动**吗。`ValueTween::settled` 按建它那一刻的时钟把起点拨到过去,
-/// 拿稍早的 `now` 去问 `running_at` 会差那么一点没跑完 —— 起止同值的静止补间不该为此
-/// 多要一帧,所以再看一眼值是不是已经在目标上。
+/// 拿稍早的 `now` 去问 `running_at` 会差那么一点没跑完 —— 起止同值的静止补间(`is_constant`)
+/// 不该为此多要一帧;同时弹簧曲线中途穿过目标值准备过冲回弹时,绝不能因瞬时值接近目标而误停帧。
 fn moving(tween: &ValueTween, now: Instant) -> bool {
-    tween.running_at(now) && (tween.value_at(now) - tween.target()).abs() > 1e-3
+    tween.running_at(now) && !tween.is_constant()
 }
 
 /// `a` 盖住 `b` 的面积比例(0..1)。

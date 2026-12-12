@@ -51,6 +51,7 @@ use crate::height_reveal::HeightReveal;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::{
     ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_COPY, ICON_EDIT, ICON_FOLDER_PLUS, ICON_PLAY, ICON_PLUS,
@@ -387,6 +388,7 @@ impl CommandPopover {
             .justify_center()
             .cursor_pointer()
             .hover(|el| el.bg(ui::border_subtle()))
+            .wave_rounded(px(3.0))
             .tip(tip)
             .child(VectorIcon::new(shapes, px(ACT_ICON)).ink(ink))
     }
@@ -424,7 +426,9 @@ impl CommandPopover {
             .text_color(ui::text_muted())
             // 搜索中折叠不生效,标题行就不该像个能点的东西
             .when(!searching, |el| {
-                el.cursor_pointer().on_click(cx.listener(
+                el.cursor_pointer()
+                    .wave_rounded(px(3.0))
+                    .on_click(cx.listener(
                     move |this, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
                         this.toggle_group(&key_for_toggle, cx);
@@ -549,6 +553,7 @@ impl CommandPopover {
                         .text_color(ui::color_error())
                         .cursor_pointer()
                         .hover(|el| el.bg(ui::border_subtle()))
+                        .wave_tint(px(3.0), ui::color_error())
                         .child(t("commandLibrary", "confirmDelete"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             cx.stop_propagation();
@@ -570,6 +575,7 @@ impl CommandPopover {
                         .text_color(ui::text_secondary())
                         .cursor_pointer()
                         .hover(|el| el.bg(ui::border_subtle()))
+                        .wave_rounded(px(3.0))
                         .child(t("commandLibrary", "cancel"))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             cx.stop_propagation();
@@ -662,6 +668,7 @@ impl CommandPopover {
             .when(is_cursor, |el| el.bg(ui::accent_subtle()))
             // 面板底色就是 `bg_overlay`,悬停再刷它等于没刷,改用 `border_subtle`(同标题栏下拉)
             .when(!is_cursor, |el| el.hover(|el| el.bg(ui::border_subtle())))
+            .wave_rounded(px(3.0))
             // 行上**不挂** tooltip:它跟着鼠标弹在行中间,正好盖住行尾那三颗
             // 图标钮(真机截到过);「↵ 运行 · Ctrl+↵ 只粘贴」的说明由底栏常驻承担
             // 悬停把游标挪过来(与项目切换器同款):高亮只有一处,不会出现
@@ -728,6 +735,7 @@ impl CommandPopover {
                     .text_size(ui::font_px(12.0))
                     .text_color(ui::text_secondary())
                     .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+                    .wave_rounded(px(4.0))
                     .child(VectorIcon::new(shapes, px(12.0)).ink(ui::text_secondary()))
                     .child(label)
             };

@@ -15,6 +15,7 @@ use mt_ui::tooltip::TooltipExt as _;
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::icons::{ICON_CHECK, ICON_COPY, ICON_WRAP, icon};
 use super::theme::ChatTokens;
@@ -164,6 +165,7 @@ fn render_code_actions(
                 .cursor_pointer()
                 .when(wrapped, |el| el.bg(tokens.accent_subtle))
                 .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(6.0))
                 .tip(if wrapped {
                     t("agentSession", "codeUnwrapLines")
                 } else {
@@ -195,6 +197,7 @@ fn render_code_actions(
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(6.0))
                 .tip(if copied {
                     t("agentSession", "copied")
                 } else {

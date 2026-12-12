@@ -32,6 +32,7 @@ use super::{
 };
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 每深一层的缩进。
 pub const TREE_INDENT: f32 = 16.0;
@@ -299,6 +300,7 @@ pub fn tree_dir_row(
         .text_size(ui::font_px(13.0))
         .text_color(ui::text_secondary())
         .hover(|el| el.bg(hover_bg()))
+        .wave_rounded(px(4.0))
         .child(
             div()
                 .flex_none()

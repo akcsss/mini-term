@@ -20,6 +20,7 @@ use mt_ui::tooltip::TooltipExt as _;
 
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{
@@ -257,7 +258,9 @@ impl AgentSessionView {
                 .child(icon(shape, 13.0, tokens.text_muted))
                 .when(disabled, |el| el.opacity(0.5))
                 .when(!disabled, |el| {
-                    el.cursor_pointer().hover(move |s| s.bg(tokens.hover_bg))
+                    el.cursor_pointer()
+                        .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(6.0))
                 })
         };
         let clear_btn = action(
@@ -453,6 +456,7 @@ pub(super) fn render_goal_chip(
         .text_color(tokens.text_body)
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_full()
         .tip(t("agentSession", "goalExitMode"))
         .child(super::composer::hover_swap_icons(
             "agent-goal-chip",

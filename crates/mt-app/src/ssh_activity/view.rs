@@ -63,6 +63,7 @@ use super::wire::{FeedEvent, Op, Stream};
 use crate::i18n::{t, tr};
 use crate::popover_reveal::{Chrome, RevealFrameState, RevealState, ShadowMode, reveal_frame};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 鼠标不在悬浮框上时,底色取终端底色再乘这个透明度(乘在终端底色自身的 alpha 上,
 /// 背景图主题下终端底色本来就是半透明的)。
@@ -977,6 +978,7 @@ fn tool_button(
         .text_color(ui::text_secondary())
         .cursor_pointer()
         .hover(move |el| el.bg(ui::border_subtle()).text_color(hover_color))
+        .wave_rounded(px(4.0))
         .child(label.into())
 }
 

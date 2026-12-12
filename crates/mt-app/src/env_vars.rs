@@ -46,6 +46,7 @@ use crate::prompt::{autofocus, close_guarded, kind, open_guarded};
 use crate::ssh_panel::{panel_footer, panel_header};
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 弹窗宽度(原版 `w-[640px]`)。
 const PANEL_W: f32 = 640.0;
@@ -317,6 +318,7 @@ pub fn table_row(
                         .text_size(ui::font_px(11.0))
                         .text_color(ui::text_muted())
                         .hover(|el| el.text_color(ui::color_error()))
+                        .wave_tint(px(4.0), ui::color_error())
                         .tip(t("envVars", "removeRow"))
                         .child("✕")
                         .on_click(on_remove),
@@ -479,7 +481,11 @@ fn render_body(state: &Entity<EnvVarsPanel>, cx: &mut App) -> AnyElement {
         div().mt(px(12.0)).child(
             div()
                 .id("env-add-row")
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded(px(4.0))
                 .cursor_pointer()
+                .wave_rounded(px(4.0))
                 .text_size(ui::font_px(11.0))
                 .text_color(ui::accent())
                 .child(t("envVars", "addRow"))

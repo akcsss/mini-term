@@ -36,6 +36,7 @@ use mt_ui::tooltip::TooltipExt as _;
 
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::code_block::session_code_block_actions;
@@ -300,6 +301,7 @@ fn control_btn(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(6.0))
         .tip(tip)
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             gpui_component::GlobalState::suppress_text_selection(cx)
@@ -714,6 +716,7 @@ pub(super) fn render_forked_from_row(
             .bg(tokens.chip_bg)
             .hover(move |s| s.bg(tokens.chip_hover_bg))
             .cursor_pointer()
+            .wave_full()
             .text_size(typo.xs_size())
             .text_color(tokens.text_subtle)
             .child(icon(ICON_GIT_FORK, 14.0, tokens.text_subtle))
@@ -800,8 +803,11 @@ pub(super) fn render_user_bubble(
                 .text_size(typo.xs_size())
                 .text_color(tokens.text_muted)
                 .when(jump.is_some(), |el| {
-                    el.cursor_pointer()
+                    el.px(px(4.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
                         .hover(move |s| s.text_color(tokens.text_strong))
+                        .wave_rounded(px(4.0))
                 })
                 .tip(truncate_display(&full, 600))
                 .child(icon(ICON_REPLY, 12.0, faint))
@@ -868,8 +874,11 @@ pub(super) fn render_user_bubble(
             .self_end()
             .text_size(typo.xs_size())
             .text_color(tokens.text_muted)
+            .px(px(4.0))
+            .rounded(px(4.0))
             .cursor_pointer()
             .hover(move |s| s.text_color(tokens.text_strong))
+            .wave_rounded(px(4.0))
             .child(if is_expanded {
                 t("agentSession", "collapseMessage")
             } else {
@@ -1070,6 +1079,7 @@ fn render_send_failed_line(
             .cursor_pointer()
             .text_color(tokens.text_muted)
             .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+            .wave_rounded(px(4.0))
             .child(icon(shapes, 12.0, tokens.text_muted))
             .child(label)
     };
@@ -1165,6 +1175,7 @@ fn render_sent_attachments(
                         .border_color(tokens.code_border)
                         .hover(move |s| s.border_color(tokens.text_subtle))
                         .cursor_pointer()
+                        .wave_rounded(px(6.0))
                         .tip(label)
                         .child(img(path_buf).size_full().object_fit(ObjectFit::Cover))
                         .on_click(move |_, window, cx| {
@@ -1277,7 +1288,9 @@ fn file_card(
         .text_size(typo.xs_size())
         .text_color(tokens.text_subtle)
         .when(clickable, |el| {
-            el.cursor_pointer().hover(move |s| s.bg(tokens.hover_bg))
+            el.cursor_pointer()
+                .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(8.0))
         })
         .child(
             div()
@@ -1385,8 +1398,11 @@ pub(super) fn render_turn_status_bar(
         .child(label)
         .when(foldable, |el| {
             let view = view.clone();
-            el.cursor_pointer()
+            el.px(px(4.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
                 .hover(move |s| s.text_color(tokens.text_strong))
+                .wave_rounded(px(4.0))
                 .child(disclosure_chevron(
                     &chev_key,
                     work_expanded,
@@ -1414,6 +1430,7 @@ pub(super) fn render_turn_status_bar(
             .text_size(typo.xs_size())
             .text_color(tokens.text_muted)
             .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_body))
+            .wave_rounded(px(6.0))
             .tip(t("agentSession", "interruptedContinueTip"))
             .child(icon(ICON_PLAY, 12.0, tokens.text_muted))
             .child(t("agentSession", "interruptedContinue"))
@@ -1761,6 +1778,7 @@ pub(super) fn render_notice_row(
             .text_color(tokens.text_strong)
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .child(label)
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.trigger_notice_action(act, window, cx));
@@ -1781,6 +1799,7 @@ pub(super) fn render_notice_row(
             .rounded(px(6.0))
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .child(
                 ui::mono(div())
                     .text_size(typo.xs_size())
@@ -1936,8 +1955,10 @@ pub(super) fn render_event_row(
         .when(details.is_some(), |el| {
             let view = view.clone();
             let toggle = open_key.clone();
-            el.cursor_pointer()
+            el.rounded(px(6.0))
+                .cursor_pointer()
                 .hover(move |s| s.text_color(tokens.text_body))
+                .wave_rounded(px(6.0))
                 .on_click(move |_, _window, cx| {
                     view.update(cx, |this, cx| this.toggle_expanded(&toggle, cx));
                 })
@@ -1996,8 +2017,11 @@ pub(super) fn render_event_row(
                         .text_size(typo.xs_size())
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(tokens.text_muted)
+                        .px(px(4.0))
+                        .rounded(px(4.0))
                         .cursor_pointer()
                         .hover(move |s| s.text_color(tokens.text_strong))
+                        .wave_rounded(px(4.0))
                         .child(if show_all {
                             t("agentSession", "promptRecordShowLess")
                         } else {
@@ -2096,8 +2120,10 @@ pub(super) fn render_reasoning_entry(
         .child(div().min_w_0().child(title))
         .when(has_text, |el| {
             let view = view.clone();
-            el.cursor_pointer()
+            el.rounded(px(6.0))
+                .cursor_pointer()
                 .hover(move |s| s.text_color(tokens.text_body))
+                .wave_rounded(px(6.0))
                 .child(
                     div()
                         .flex_none()

@@ -28,6 +28,7 @@ use mt_ui::tooltip::TooltipExt as _;
 
 use crate::i18n::t;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{ICON_CHEVRON_DOWN, ICON_CLOSE, ICON_STOP, icon};
@@ -241,6 +242,7 @@ impl AgentSessionView {
             .when(can_switch, |el| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg))
+                    .wave_rounded(px(6.0))
                     .tip(t("agentSession", "subagentSheetSwitch"))
                     .child(icon(ICON_CHEVRON_DOWN, 12.0, tokens.text_subtle))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -286,6 +288,7 @@ impl AgentSessionView {
                 .when(!stopping, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(6.0))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.stop_background_task(task_id.clone(), cx);
                         }))
@@ -301,6 +304,7 @@ impl AgentSessionView {
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(tokens.hover_bg))
+            .wave_rounded(px(6.0))
             .tip(t("agentSession", "subagentSheetClose"))
             .child(icon(ICON_CLOSE, 14.0, tokens.text_muted))
             .on_click(cx.listener(|this, _, window, cx| this.close_subagent_sheet(window, cx)));
@@ -365,6 +369,7 @@ impl AgentSessionView {
                                 .cursor_pointer()
                                 .text_color(tokens.link)
                                 .hover(move |s| s.bg(tokens.hover_bg))
+                                .wave_rounded(px(6.0))
                                 .child(t("agentSession", "subagentSheetBackToChat"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_subagent_sheet(window, cx);
@@ -418,7 +423,10 @@ impl AgentSessionView {
                             .id("subagent-sheet-prompt-fold")
                             .text_size(typo.xs_size())
                             .text_color(tokens.link)
+                            .px(px(4.0))
+                            .rounded(px(4.0))
                             .cursor_pointer()
+                            .wave_rounded(px(4.0))
                             .child(if expanded {
                                 t("agentSession", "collapseMessage")
                             } else {
@@ -558,6 +566,7 @@ impl AgentSessionView {
                         .cursor_pointer()
                         .when(current, |el| el.bg(tokens.hover_bg))
                         .hover(move |s| s.bg(tokens.hover_bg))
+                        .wave_rounded(px(6.0))
                         .text_size(typo.xs_size())
                         .child(subagent_icon_with_badge(
                             is_working(other.status),

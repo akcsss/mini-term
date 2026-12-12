@@ -83,6 +83,7 @@ use crate::git::ui::{
 };
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 详情里的文件最多直接画多少行(拍平后的行数,目录行也算;不虚拟化,再多去提交 diff
 /// 里看)。
@@ -748,9 +749,12 @@ fn link(
 ) -> gpui::Stateful<gpui::Div> {
     let el = mono(div()).id(id).flex_none().text_size(ui::font_px(13.0));
     let el = if enabled {
-        el.text_color(ui::accent())
+        el.px(px(2.0))
+            .rounded(px(3.0))
+            .text_color(ui::accent())
             .cursor_pointer()
             .hover(|el| el.underline())
+            .wave_rounded(px(3.0))
     } else {
         el.text_color(ui::text_muted())
     };
@@ -1648,10 +1652,12 @@ fn render_files<'a>(
                 .id("git-log-detail-more-files")
                 .px(px(8.0))
                 .py(px(6.0))
+                .rounded(px(4.0))
                 .cursor_pointer()
                 .text_size(ui::font_px(12.0))
                 .text_color(ui::accent())
                 .hover(|el| el.underline())
+                .wave_rounded(px(4.0))
                 .child(tr!("gitLog", texts.more_key, count = hidden.to_string()))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     open(this, None, window, cx);

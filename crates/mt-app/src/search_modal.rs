@@ -81,6 +81,7 @@ use crate::project_switcher::{CursorStep, page_size, step_cursor_index};
 use crate::prompt::{autofocus, close_guarded, open_guarded_with_close};
 use crate::store::{AppStore, StoreEvent};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 actions!(
     mini_term,
@@ -1105,6 +1106,7 @@ impl SearchModal {
                     el.text_color(ui::text_muted())
                         .hover(|el| el.text_color(ui::text_primary()))
                 })
+                .wave_rounded(px(3.0))
                 .child(label)
         };
 
@@ -1161,10 +1163,12 @@ impl SearchModal {
                 div()
                     .id("search-close")
                     .px(px(4.0))
+                    .rounded(px(4.0))
                     .text_size(ui::font_px(15.0))
                     .text_color(ui::text_muted())
                     .cursor_pointer()
                     .hover(|el| el.text_color(ui::text_primary()))
+                    .wave_rounded(px(4.0))
                     .on_click(cx.listener(|_this, _event, window, cx| {
                         window.defer(cx, |window, cx| {
                             if close_guarded(kind::GLOBAL_SEARCH, window, cx) {
@@ -1201,6 +1205,7 @@ impl SearchModal {
                     .border_1()
                     .text_size(ui::font_px(10.0))
                     .cursor_pointer()
+                    .wave_rounded(px(4.0))
                     .when(regex_on, |el| {
                         el.bg(ui::accent())
                             .text_color(ui::bg_base())
@@ -1228,7 +1233,9 @@ impl SearchModal {
                     .text_color(ui::bg_base())
                     .when(!can_search, |el| el.opacity(0.5))
                     .when(can_search, |el| {
-                        el.cursor_pointer().hover(|el| el.opacity(0.9))
+                        el.cursor_pointer()
+                            .hover(|el| el.opacity(0.9))
+                            .wave_tint(px(4.0), ui::bg_base())
                     })
                     .on_click(cx.listener(|this, _event, _window, cx| {
                         if this.status != Status::Searching {
@@ -1298,8 +1305,10 @@ impl SearchModal {
                                 .flex_none()
                                 .px(px(8.0))
                                 .py(px(4.0))
+                                .rounded(px(3.0))
                                 .cursor_pointer()
                                 .hover(|el| el.text_color(ui::text_primary()))
+                                .wave_rounded(px(3.0))
                                 .tip(t("search", "scopeClear"))
                                 .on_click(cx.listener(|this, _event, _window, cx| {
                                     this.clear_scope(cx);
@@ -1350,6 +1359,7 @@ impl SearchModal {
             // 游标行与快速打开同一个底色;悬停只在别的行上提示
             .when(is_cursor, |el| el.bg(ui::accent_subtle()))
             .when(!is_cursor, |el| el.hover(|el| el.bg(ui::border_subtle())))
+            .wave_rounded(px(0.0))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let keep_open = event.modifiers().secondary(cx);
@@ -1403,6 +1413,7 @@ impl SearchModal {
             .cursor_pointer()
             .when(is_cursor, |el| el.bg(ui::accent_subtle()))
             .when(!is_cursor, |el| el.hover(|el| el.bg(ui::border_subtle())))
+            .wave_rounded(px(0.0))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let keep_open = event.modifiers().secondary(cx);

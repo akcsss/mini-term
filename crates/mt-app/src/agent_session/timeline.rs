@@ -43,6 +43,7 @@ use mt_app_core::agent_session::{
 use crate::i18n::{t, tr};
 use crate::menu::{self, MenuEntry, MenuItem};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::code_block::{CODE_HEADER_HEIGHT, SessionCodeFeedback};
 use super::diff_view::{render_edit_diff_row, render_turn_diff_summary_card};
@@ -1592,6 +1593,7 @@ pub(super) fn render_row(
                             .border_color(tokens.border_soft)
                             .cursor_pointer()
                             .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+                            .wave_rounded(px(6.0))
                             .text_size(typo.xxs_size())
                             .text_color(tokens.text_muted)
                             .child(t("agentSession", "retryTurn"))
@@ -1609,6 +1611,7 @@ pub(super) fn render_row(
                     .rounded(px(6.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+                    .wave_rounded(px(6.0))
                     .text_size(typo.xxs_size())
                     .text_color(tokens.text_muted)
                     .child(t("agentSession", "loadOlderMessages"))
@@ -2401,6 +2404,7 @@ fn render_task_list_member(
                     .text_size(typo.xs_size())
                     .text_color(faint)
                     .hover(move |s| s.text_color(tokens.text_body))
+                    .wave_rounded(px(4.0))
                     .child(t("agentSession", "taskListShowAll"))
                     .child(disclosure_chevron(&full_key, open, 14.0, faint))
                     .on_click(move |_, _window, cx| {
@@ -2434,6 +2438,7 @@ fn render_viewed_images(key: &str, paths: &[String], cwd: &Path, tokens: ChatTok
                 .border_color(tokens.code_border)
                 .bg(tokens.code_bg)
                 .cursor_pointer()
+                .wave_rounded(px(8.0))
                 .tip(raw.clone())
                 .child(img(abs).w_full().h_full().object_fit(ObjectFit::Cover))
                 .on_click(move |_, window, cx| {
@@ -2551,6 +2556,7 @@ fn render_work_log(
         .py(px(2.0))
         .rounded(px(6.0))
         .cursor_pointer()
+        .wave_rounded(px(6.0))
         .flex()
         .items_start()
         .gap(px(6.0))
@@ -2714,6 +2720,7 @@ fn render_subagent_summary_row(
                     .gap(px(6.0))
                     .rounded(px(6.0))
                     .cursor_pointer()
+                    .wave_rounded(px(6.0))
                     .text_size(typo.body_size())
                     .text_color(faint)
                     .child(subagent_icon_with_badge(
@@ -2880,6 +2887,7 @@ fn render_subagent_event_row(
                 .gap(px(6.0))
                 .rounded(px(6.0))
                 .cursor_pointer()
+                .wave_rounded(px(6.0))
                 .text_size(typo.body_size())
                 .child(subagent_icon_with_badge(working, failed, tokens))
                 .child(
@@ -2980,6 +2988,7 @@ fn subagent_open_button(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(tokens.hover_bg))
+        .wave_rounded(px(4.0))
         .tip(tr!("agentSession", "subagentOpen", name = name).to_string())
         .child(icon(ICON_ARROW_UP_RIGHT, 12.0, tokens.text_subtle))
         .on_click(move |_, window, cx| {
@@ -3143,9 +3152,11 @@ fn render_work_log_entry(
                         )))
                         .min_w_0()
                         .truncate()
+                        .rounded(px(3.0))
                         .cursor_pointer()
                         .text_color(tokens.text_body)
                         .hover(move |s| s.underline().text_color(tokens.text_strong))
+                        .wave_rounded(px(3.0))
                         .tip(label.title.clone())
                         .child(label.target.clone())
                         .on_click(move |_, window, cx| {
@@ -3190,7 +3201,7 @@ fn render_work_log_entry(
                         .w_full()
                         .min_h(px(26.0))
                         .rounded(px(6.0))
-                        .when(has_detail, |el| el.cursor_pointer())
+                        .when(has_detail, |el| el.cursor_pointer().wave_rounded(px(6.0)))
                         .flex()
                         .items_center()
                         .gap(px(6.0))
@@ -3345,6 +3356,7 @@ fn render_work_log_entry(
                                             .hover(move |s| {
                                                 s.bg(tokens.hover_bg).text_color(tokens.text_body)
                                             })
+                                            .wave_rounded(px(6.0))
                                             .child(t("agentSession", "showFullOutput"))
                                             .on_click(move |_, _window, cx| {
                                                 view_full.update(cx, |this, cx| {
@@ -3388,6 +3400,7 @@ fn render_web_results(
                 .rounded(px(6.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(tokens.hover_bg))
+                .wave_rounded(px(6.0))
                 .flex()
                 .flex_col()
                 .child(

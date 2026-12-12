@@ -54,6 +54,7 @@ use gpui::{
 use mt_config::SshConnection;
 use mt_project::fs::FileEntry;
 use mt_ui::icons::FileIcon;
+use mt_ui::wave::WaveExt as _;
 
 use crate::file_ops::FileOperationContext;
 use crate::i18n::t;
@@ -310,10 +311,12 @@ impl MoveToPanel {
             .text_color(ui::text_secondary())
             .when(!enabled, |el| el.opacity(0.4))
             .when(enabled, |el| {
-                el.cursor_pointer().hover(|el| {
-                    el.bg(ui::with_alpha(ui::accent(), 0.2))
-                        .text_color(ui::text_primary())
-                })
+                el.cursor_pointer()
+                    .hover(|el| {
+                        el.bg(ui::with_alpha(ui::accent(), 0.2))
+                            .text_color(ui::text_primary())
+                    })
+                    .wave_rounded(px(4.0))
             })
             // 展开着子面板的那一行常亮,鼠标挪进子面板后仍能看出是从哪一层进去的
             .when(highlighted, |el| {

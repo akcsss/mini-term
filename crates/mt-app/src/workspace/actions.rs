@@ -345,8 +345,8 @@ impl Workspace {
                     self.detail_presence.retarget(1.0, now, false);
                 } else {
                     self.detail_presence = overlay_motion::Presence::hidden(
-                        mt_ui::motion::OVERLAY_IN,
-                        mt_ui::motion::OVERLAY_OUT,
+                        mt_ui::motion::DRAWER_IN,
+                        mt_ui::motion::DRAWER_OUT,
                     );
                     self.detail_last = None;
                 }
@@ -367,13 +367,13 @@ impl Workspace {
                     self.drawer_last_panel = None;
                     self.detail_last = None;
                     self.detail_presence = overlay_motion::Presence::hidden(
-                        mt_ui::motion::OVERLAY_IN,
-                        mt_ui::motion::OVERLAY_OUT,
+                        mt_ui::motion::DRAWER_IN,
+                        mt_ui::motion::DRAWER_OUT,
                     );
                     self.dock_last = None;
                     self.dock_presence = overlay_motion::Presence::hidden(
-                        mt_ui::motion::OVERLAY_IN,
-                        mt_ui::motion::OVERLAY_OUT,
+                        mt_ui::motion::DRAWER_IN,
+                        mt_ui::motion::DRAWER_OUT,
                     );
                 } else {
                     if self.detail_last.is_some() {

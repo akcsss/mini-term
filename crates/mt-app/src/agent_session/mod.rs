@@ -73,6 +73,7 @@ use crate::prompt::Confirm;
 use crate::store::{AppStore, StoreEvent};
 use crate::toast;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 mod async_questions;
 mod aux_ui;
@@ -4398,6 +4399,7 @@ impl AgentSessionView {
                 .w(px(PANE_HEADER_BUTTON_WIDTH_PX))
                 .h(px(PANE_HEADER_HEIGHT_PX))
                 .cursor_pointer()
+                .wave_rounded(px(6.0))
                 .child(
                     layer().child(
                         div()
@@ -4692,6 +4694,7 @@ impl AgentSessionView {
                                         .rounded(px(4.0))
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(tokens.hover_bg))
+                                        .wave_rounded(px(4.0))
                                         .child(icon(ICON_CLOSE, 12.0, tokens.text_muted))
                                         .on_click(cx.listener(|this, _, _window, cx| {
                                             this.pasted_preview = None;
@@ -4864,6 +4867,7 @@ impl AgentSessionView {
                                     tokens.border_soft
                                 })
                                 .cursor_pointer()
+                                .wave_rounded(px(8.0))
                                 .flex()
                                 .items_start()
                                 .gap(px(8.0))
@@ -4949,6 +4953,7 @@ impl AgentSessionView {
                                         .text_color(tokens.text_body)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(tokens.hover_bg))
+                                        .wave_rounded(px(7.0))
                                         .child(t("agentSession", "cancelEdit"))
                                         .on_click(cx.listener(|this, _, _window, cx| {
                                             this.rewind_dialog = None;
@@ -4976,11 +4981,14 @@ impl AgentSessionView {
                                                 .tip(t("agentSession", "rewindAvailableWhenIdle"))
                                         })
                                         .when(!chat_busy, |el| {
-                                            el.cursor_pointer().hover(|s| s.opacity(0.9)).on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.execute_rewind_here(window, cx);
-                                                }),
-                                            )
+                                            el.cursor_pointer()
+                                                .hover(|s| s.opacity(0.9))
+                                                .wave_tint(px(7.0), tokens.primary_fg)
+                                                .on_click(
+                                                    cx.listener(|this, _, window, cx| {
+                                                        this.execute_rewind_here(window, cx);
+                                                    }),
+                                                )
                                         }),
                                 ),
                         ),
@@ -5104,6 +5112,7 @@ impl AgentSessionView {
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_body))
+                            .wave_rounded(px(6.0))
                             .flex()
                             .items_center()
                             .gap(px(6.0))
@@ -5209,6 +5218,7 @@ impl AgentSessionView {
                                     .rounded(px(4.0))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(tokens.hover_bg))
+                                    .wave_rounded(px(4.0))
                                     .child(icon(ICON_CLOSE, 12.0, tokens.text_muted))
                                     .on_click(cx.listener(|this, _, _window, cx| {
                                         this.turn_diff_preview = None;
@@ -5930,6 +5940,7 @@ impl Render for AgentSessionView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(jump_hover))
+                            .wave_full()
                             .tip(t("agentSession", "jumpToLatest"))
                             .child(icon(
                                 ICON_ARROW_DOWN,

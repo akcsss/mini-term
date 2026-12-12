@@ -229,7 +229,11 @@ mod tests {
                     exempt.running_at(half, mt_ui::motion::reduce_motion()),
                     "{exempt:?} 在减弱动效下也该继续跑"
                 );
-                assert!(exempt.progress_at(half, mt_ui::motion::reduce_motion()) < 1.0);
+                let p = exempt.progress_at(half, mt_ui::motion::reduce_motion());
+                assert!(
+                    p > 0.0 && (p - 1.0).abs() > 1e-4,
+                    "{exempt:?} 100ms 时应处于动画途中(含弹簧过冲段),实际: {p}"
+                );
             }
             // 完成标进场 2026-11-21 起也豁免(用户机器上系统动画关着,过闸就从来没播过)
             assert!(mt_ui::motion::TAG_FADE_IN.running_at(half, mt_ui::motion::reduce_motion()));

@@ -50,6 +50,7 @@ use crate::redraw;
 use crate::ssh_activity::SshActivityView;
 use crate::store::{AppStore, TerminalZoom};
 use crate::toast;
+use mt_ui::wave::WaveExt as _;
 
 gpui::actions!(
     mini_term,
@@ -1355,6 +1356,7 @@ impl TerminalPane {
                 el.border_color(crate::ui::accent())
                     .text_color(crate::ui::accent())
             })
+            .wave_full()
             .tip(tr!(
                 "terminal",
                 "scrollToBottom",

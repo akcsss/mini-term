@@ -75,6 +75,7 @@ use mt_project::search::find_substring_char_ranges;
 use mt_ui::icons::vector::VectorIcon;
 use mt_ui::icons::{AiVendor, BrandIcon, FileIcon, StatusDot, TechIcon};
 use mt_ui::tooltip::TooltipExt as _;
+use mt_ui::wave::WaveExt as _;
 
 use crate::dnd::{
     self, DragProjectItem, DropPosition, ExternalDropKind, PreviewIcon,
@@ -4074,6 +4075,7 @@ impl ProjectList {
             .cursor_pointer()
             .text_color(ui::text_muted())
             .hover(|el| el.bg(ui::border_strong()).text_color(ui::text_primary()))
+            .wave_rounded(px(4.0))
             .tip(tip)
             .on_hover(cx.listener(|this, entered: &bool, _window, cx| {
                 this.hover_on_action = *entered;
@@ -4247,6 +4249,7 @@ impl ProjectList {
                         .text_color(ui::text_primary())
                 })
             })
+            .wave_rounded(px(6.0))
             .when(!filtering, |el| {
                 let id_drag_payload = id_drag.clone();
                 let id_move = id_move.clone();
@@ -5025,6 +5028,7 @@ impl ProjectList {
                 .cursor_pointer()
                 .when(active, |el| el.bg(ui::accent_subtle()))
                 .hover(|el| el.bg(ui::border_subtle()))
+                .wave_rounded(px(4.0))
         };
 
         let count_text = if filtering {
@@ -5205,6 +5209,7 @@ impl ProjectList {
                         ui::text_primary()
                     })
                 })
+                .wave_full()
                 .child(label)
         };
 
@@ -5277,6 +5282,7 @@ impl ProjectList {
                                 .rounded(px(3.0))
                                 .cursor_pointer()
                                 .hover(|el| el.bg(ui::border_subtle()))
+                                .wave_rounded(px(3.0))
                                 .tip(t("projectList", "filter.clear"))
                                 .on_click(cx.listener(|this, _event, window, cx| {
                                     if let Some(input) = this.filter_input.clone() {
@@ -5444,6 +5450,7 @@ impl ProjectList {
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(ui::bg_base())
                                     .hover(|el| el.opacity(0.9))
+                                    .wave_tint(px(6.0), ui::bg_base())
                                     .tip(t("projectList", "addProjectTip"))
                                     .on_click(move |_event, window, cx| {
                                         modal::open_add_project(store_local.clone(), window, cx);
@@ -5473,6 +5480,7 @@ impl ProjectList {
                                     .hover(|el| {
                                         el.border_color(ui::accent()).text_color(ui::accent())
                                     })
+                                    .wave_rounded(px(6.0))
                                     .tip(t("projectList", "addRemoteProjectTip"))
                                     .on_click(cx.listener(|this, _event, window, cx| {
                                         crate::remote_project::open(
@@ -5656,6 +5664,7 @@ impl ProjectList {
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .hover(move |el| el.bg(hover_bg).text_color(ui::text_primary()))
+            .wave_rounded(px(4.0))
             .tip(tip)
             .on_hover(cx.listener(|this, entered: &bool, _window, cx| {
                 this.hover_on_action = *entered;
@@ -5729,6 +5738,7 @@ impl ProjectList {
                 this.on_project_key(event, &id_key, window, cx);
             }))
             .cursor_pointer()
+            .wave_rounded(px(5.0))
             .when(is_source, |el| el.opacity(0.4))
             // 绝对路径挂 tooltip：有 AI 会话时路径改由缩略图卡头显示,原生 tooltip 会盖住那张卡
             .when(row.ai_vendors.is_empty(), |el| el.tip(tooltip))

@@ -15,6 +15,7 @@ use mt_app_core::agent_session::{
 
 use crate::i18n::{t, tr};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
 use super::icons::{ICON_MESSAGE_QUESTION, icon};
@@ -164,6 +165,7 @@ impl AgentSessionView {
                     .text_color(tokens.text_muted)
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.hover_bg).text_color(tokens.text_strong))
+                    .wave_rounded(px(6.0))
                     .child(t("agentSession", "asyncQuestionSkip"))
                     .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                         if ev.click_count() > 1 {
@@ -192,6 +194,7 @@ impl AgentSessionView {
                         .flex()
                         .items_center()
                         .cursor_pointer()
+                        .wave_rounded(px(6.0))
                         .when(selected, |el| {
                             el.border_color(tokens.accent)
                                 .bg(ui::with_alpha(tokens.accent, 0.12))
@@ -238,6 +241,7 @@ impl AgentSessionView {
                     .text_color(tokens.primary_fg)
                     .cursor_pointer()
                     .hover(move |s| s.bg(tokens.primary_hover))
+                    .wave_tint(px(6.0), tokens.primary_fg)
                     .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                         if ev.click_count() > 1 {
                             return;

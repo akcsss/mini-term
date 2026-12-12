@@ -13,6 +13,7 @@ use mt_remote::{RemoteDirectoryEntry, RemoteDirectoryListing};
 use crate::i18n::t;
 use crate::prompt::{close_guarded, dialog_title, kind, open_guarded};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 type SelectCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
@@ -192,6 +193,7 @@ fn render_body(state: &Entity<PickerState>, cx: &mut App) -> AnyElement {
                     .gap(px(8.0))
                     .cursor_pointer()
                     .hover(|el| el.bg(ui::bg_overlay()))
+                    .wave_rounded(px(3.0))
                     .on_click(move |_: &ClickEvent, _window, cx| {
                         if state.read(cx).loading {
                             return;

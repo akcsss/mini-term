@@ -30,6 +30,7 @@ use crate::tray::{Tray, TrayEvent};
 use crate::tree::SplitDirection;
 use crate::usage_panel::UsagePanel;
 use crate::workbench_area::{WorkbenchArea, WorkbenchTabBar};
+use mt_ui::wave::WaveExt as _;
 use crate::{
     ClosePane, CloseTerminalTab, FocusDown, FocusLeft, FocusRight, FocusUp, GlobalSearch,
     JumpAttention, MarkerNext, MarkerPrev, MoveTabLeft, MoveTabRight, NewAgentSession, NewTerminal,
@@ -431,7 +432,7 @@ pub(crate) struct Workspace {
     last_viewport: Size<Pixels>,
     /// 右侧悬浮抽屉现在开着哪一块(运行时态,不持久化 —— 与旧版一致)。
     right_drawer: Option<DrawerPanel>,
-    /// 右抽屉的开合在场度(进场 `OVERLAY_IN` / 退场 `OVERLAY_OUT`,支持半路掉头与关动画即卸)。
+    /// 右抽屉的开合在场度(进场 `DRAWER_IN` / 退场 `DRAWER_OUT`,支持半路掉头与关动画即卸)。
     drawer_presence: overlay_motion::Presence,
     /// 最近打开过的那块抽屉面板:退场动画播完前继续渲染它,播完清掉。
     drawer_last_panel: Option<DrawerPanel>,
@@ -715,21 +716,21 @@ impl Workspace {
             last_viewport: window.viewport_size(),
             right_drawer: None,
             drawer_presence: overlay_motion::Presence::hidden(
-                mt_ui::motion::OVERLAY_IN,
-                mt_ui::motion::OVERLAY_OUT,
+                mt_ui::motion::DRAWER_IN,
+                mt_ui::motion::DRAWER_OUT,
             ),
             drawer_last_panel: None,
             drawer_swap: motion_kit::KeyedSwap::new(mt_ui::motion::PANEL_SWAP),
             drawer_tab: mt_ui::motion::ValueTween::settled(0.0, mt_ui::motion::TAB_INDICATOR),
             detail_presence: overlay_motion::Presence::hidden(
-                mt_ui::motion::OVERLAY_IN,
-                mt_ui::motion::OVERLAY_OUT,
+                mt_ui::motion::DRAWER_IN,
+                mt_ui::motion::DRAWER_OUT,
             ),
             detail_last: None,
             diff_dock,
             dock_presence: overlay_motion::Presence::hidden(
-                mt_ui::motion::OVERLAY_IN,
-                mt_ui::motion::OVERLAY_OUT,
+                mt_ui::motion::DRAWER_IN,
+                mt_ui::motion::DRAWER_OUT,
             ),
             dock_last: None,
             ai_status_dot,
@@ -1428,6 +1429,7 @@ impl Workspace {
                     .justify_center()
                     .px(px(8.0))
                     .cursor_pointer()
+                    .wave_rounded(px(2.0))
                     .text_size(ui::font_px(11.0))
                     .when(active, |el| el.text_color(ui::accent()))
                     .when(!active, |el| {
@@ -1466,6 +1468,7 @@ impl Workspace {
                     .text_size(ui::font_px(11.0))
                     .text_color(ui::text_muted())
                     .hover(|el| el.bg(ui::border_subtle()).text_color(ui::text_primary()))
+                    .wave_rounded(px(4.0))
                     .tip(t("app", "activityBar.closeDrawer"))
                     .child("✕")
                     .on_click(cx.listener(|this, _event, _window, cx| this.set_drawer(None, cx))),

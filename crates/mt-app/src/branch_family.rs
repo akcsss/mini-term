@@ -51,6 +51,7 @@ use crate::session_branch::{
 use crate::session_panel::jump_to_session;
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 /// 卡片宽度。与 `BranchFamilyPanel.tsx` 的 `CARD_WIDTH` 同值。
 const CARD_WIDTH: f32 = 340.0;
@@ -339,6 +340,7 @@ impl BranchFamilyPanel {
             .when(!is_current, |el| {
                 el.cursor_pointer()
                     .hover(|el| el.bg(ui::border_subtle()))
+                    .wave_rounded(px(4.0))
                     .on_click(cx.listener(move |this: &mut Self, _, window, cx| {
                         // 原版靠事件冒泡到 document 的关闭监听把菜单收掉;GPUI 侧
                         // 本面板嵌在菜单项里、被菜单面板的 `occlude` 挡着,点击够

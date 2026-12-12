@@ -122,6 +122,7 @@ use crate::git::{diff as git_diff, watch as git_watch};
 use crate::i18n::{t, tr};
 use crate::store::AppStore;
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 use detail::DetailTarget;
 use selection::{ClickMods, CommitSelection};
 
@@ -1836,6 +1837,7 @@ impl GitHistoryContent {
             .rounded_full()
             .border_1()
             .cursor_pointer()
+            .wave_full()
             .text_size(ui::font_px(12.0))
             .text_color(mine_color)
             .map(|el| {

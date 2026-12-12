@@ -1,4 +1,5 @@
 use super::*;
+use mt_ui::wave::WaveExt as _;
 
 pub(super) fn line_bg(kind: &str) -> Option<gpui::Hsla> {
     match kind {
@@ -284,6 +285,7 @@ pub(super) fn fold_row(
         .cursor_pointer()
         .bg(fold_bg())
         .hover(|el| el.bg(fold_hover_bg()))
+        .wave_rounded(px(0.0))
         .on_click(move |_: &ClickEvent, _window, cx| all(cx))
         .child(head)
         .into_any_element()
@@ -355,6 +357,7 @@ pub(super) fn check_cell(
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .wave_rounded(px(3.0))
         .child(mark)
         .on_click(move |_: &ClickEvent, _window, cx| {
             cx.stop_propagation();

@@ -138,7 +138,7 @@ use std::sync::Arc;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled,
-    Subscription, Window, div, px,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -146,6 +146,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizabl
 use mt_terminal::TerminalEmulator;
 
 use crate::tooltip::TooltipExt as _;
+use crate::wave::WaveExt as _;
 
 use super::search::{SearchDirection, SearchOptions, TerminalSearch, escape_literal};
 
@@ -449,8 +450,18 @@ pub fn counter_text(active: bool, index: usize, count: usize, no_results: &str) 
 /// 为什么不用 `Button::tooltip(..)`:那条在 gpui-component 内部直接建它自带的气泡,
 /// 字号和停留时长都绕不过去(理由见 [`crate::tooltip`])。壳是个 `flex_none` 的裸
 /// div,在 `h_flex` 里既不撑也不缩,排布与之前一致。
-fn with_tip(id: &'static str, tip: SharedString, button: Button) -> impl IntoElement {
-    div().id(id).flex_none().tip(tip).child(button)
+fn with_tip(
+    id: &'static str,
+    tip: SharedString,
+    enabled: bool,
+    button: Button,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .tip(tip)
+        .child(button)
+        .when(enabled, |el| el.wave_rounded(px(4.0)))
 }
 
 impl Render for TerminalSearchBar {
@@ -517,6 +528,7 @@ impl Render for TerminalSearchBar {
         .child(with_tip(
             "case-sensitive-tip",
             labels.case_sensitive.clone(),
+            true,
             Button::new("case-sensitive")
                 .label("Aa")
                 .xsmall()
@@ -530,6 +542,7 @@ impl Render for TerminalSearchBar {
         .child(with_tip(
             "whole-word-tip",
             labels.whole_word.clone(),
+            true,
             Button::new("whole-word")
                 .label("ab")
                 .xsmall()
@@ -543,6 +556,7 @@ impl Render for TerminalSearchBar {
         .child(with_tip(
             "regex-tip",
             labels.regex.clone(),
+            true,
             Button::new("regex")
                 .label(".*")
                 .xsmall()
@@ -556,6 +570,7 @@ impl Render for TerminalSearchBar {
         .child(with_tip(
             "previous-tip",
             labels.previous.clone(),
+            has_query,
             Button::new("previous")
                 .label("↑")
                 .xsmall()
@@ -567,6 +582,7 @@ impl Render for TerminalSearchBar {
         .child(with_tip(
             "next-tip",
             labels.next.clone(),
+            has_query,
             Button::new("next")
                 .label("↓")
                 .xsmall()
@@ -578,6 +594,7 @@ impl Render for TerminalSearchBar {
         .child(with_tip(
             "close-tip",
             labels.close.clone(),
+            true,
             Button::new("close")
                 .label("✕")
                 .xsmall()

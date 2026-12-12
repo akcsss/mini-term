@@ -31,7 +31,7 @@ use crate::overlay_motion::{Presence, RevealOrigin, chrome_style, reveal_box};
 use super::theme::ChatTokens;
 
 /// 起点小框占卡片终尺寸的比例（宽, 高），与右键菜单根面板同值。
-const REVEAL_START: (f32, f32) = (0.2, 0.1);
+const REVEAL_START: (f32, f32) = (0.34, 0.24);
 
 /// 控件行上会弹出浮层的那几颗按钮（= 浮层本身）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -66,6 +66,7 @@ use crate::menu;
 use crate::pricing;
 use crate::store::{AppStore, StoreEvent, UsagePrefs};
 use crate::ui;
+use mt_ui::wave::WaveExt as _;
 
 mod model;
 mod tween;
@@ -1157,7 +1158,9 @@ fn rank_row(
         .mx(px(-6.0))
         .rounded(px(4.0))
         .when(clickable, |el| {
-            el.cursor_pointer().hover(|el| el.bg(ui::border_subtle()))
+            el.cursor_pointer()
+                .hover(|el| el.bg(ui::border_subtle()))
+                .wave_rounded(px(4.0))
         })
         .child(
             div()
@@ -1657,6 +1660,7 @@ impl UsagePanel {
                     .when(!syncing, |el| {
                         el.cursor_pointer()
                             .hover(|el| el.bg(ui::border_subtle()))
+                            .wave_rounded(px(4.0))
                             .on_click(cx.listener(|this: &mut Self, _, _window, cx| {
                                 this.refresh(cx)
                             }))
@@ -1989,7 +1993,9 @@ impl UsagePanel {
                 .px(px(2.0))
                 .pb(px(8.0))
                 .pt(px(2.0))
+                .rounded(px(4.0))
                 .cursor_pointer()
+                .wave_rounded(px(4.0))
                 .text_size(ui::font_px(13.0))
                 .when(is_active, |el| {
                     el.font_weight(FontWeight::MEDIUM)
@@ -2074,6 +2080,7 @@ impl UsagePanel {
                         .text_color(ui::accent())
                         .cursor_pointer()
                         .hover(|el| el.bg(ui::with_alpha(ui::accent(), 0.24)))
+                        .wave_full()
                         .tooltip(|window, cx| {
                             Tooltip::new(t("usageStats", "drill.clearFocus")).build(window, cx)
                         })
@@ -2141,6 +2148,7 @@ impl UsagePanel {
             .bg(ui::bg_base())
             .cursor_pointer()
             .hover(|el| el.border_color(ui::accent()).bg(ui::bg_elevated()))
+            .wave_rounded(px(4.0))
             .tooltip(|window, cx| Tooltip::new(t("usageStats", "columns.button")).build(window, cx))
             .child(measure)
             .child(VectorIcon::new(ICON_COLUMNS, px(14.0)).ink(ui::text_secondary()))
@@ -2569,9 +2577,12 @@ impl UsagePanel {
             let tip = tr!("usageStats", "drill.backTo", target = label.clone());
             div()
                 .id(id)
+                .px(px(4.0))
+                .rounded(px(3.0))
                 .cursor_pointer()
                 .text_color(ui::text_secondary())
                 .hover(|el| el.text_color(ui::accent()))
+                .wave_rounded(px(3.0))
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(label)
         };
@@ -2738,9 +2749,11 @@ impl UsagePanel {
                         })
                     })
                     .when(clickable, |el| {
-                        el.cursor_pointer().on_click(cx.listener(
-                            move |this: &mut Self, _, _window, cx| this.click_bucket(&label, cx),
-                        ))
+                        el.cursor_pointer()
+                            .wave_rounded(px(2.0))
+                            .on_click(cx.listener(
+                                move |this: &mut Self, _, _window, cx| this.click_bucket(&label, cx),
+                            ))
                     })
                     // 图表 hover 详情是「扫过去看数」的交互,不是「停下来问这
                     // 是什么键」——全仓那档 1200ms 会让人以为图表没反应,横向扫
@@ -2841,6 +2854,7 @@ impl UsagePanel {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .hover(|el| el.bg(ui::with_alpha(ui::border_subtle(), 0.6)))
+                    .wave_rounded(px(4.0))
                     .on_click(cx.listener(move |this: &mut Self, _, _window, cx| {
                         this.open_preview(&session, cx);
                     }))
@@ -3188,6 +3202,7 @@ fn render_request_log_row(
         .text_color(ui::text_secondary())
         .cursor_pointer()
         .hover(|el| el.bg(ui::border_subtle()))
+        .wave_rounded(px(0.0))
         .on_click(move |_, _window, cx| {
             let session_id = session_id.clone();
             let project_path = project_path.clone();
@@ -3520,6 +3535,7 @@ fn segment(id: SharedString, label: &str, paint: SegmentPaint) -> Stateful<Div> 
         .text_size(ui::font_px(11.0))
         .flex_none()
         .cursor_pointer()
+        .wave_rounded(px(3.0))
         .when(paint.own_bg, |el| el.bg(ui::accent()))
         .when(paint.inverted, |el| el.text_color(ui::bg_base()))
         .when(!paint.inverted, |el| {
@@ -3548,6 +3564,7 @@ fn dropdown(id: &'static str, label: String, max_w: gpui::Pixels) -> Stateful<Di
         .text_color(ui::text_secondary())
         .cursor_pointer()
         .hover(|el| el.border_color(ui::accent()))
+        .wave_rounded(px(4.0))
         .child(div().flex_1().truncate().child(label))
         // 箭头用字面量而不是 IconName —— 与 `menu.rs` 的子菜单箭头同一条路线
         .child(div().flex_none().text_color(ui::text_muted()).child("▾"))
