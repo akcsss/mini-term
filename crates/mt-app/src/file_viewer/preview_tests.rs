@@ -226,6 +226,7 @@ mod markdown_image_lightbox {
             project_id: "p1".into(),
             project_root: doc.dir.clone(),
             path: doc.md_path.clone(),
+            external: false,
         };
         let mut viewer_slot: Option<Entity<FileViewer>> = None;
         let (_, vcx) = cx.add_window_view(|window, cx| {

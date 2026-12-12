@@ -293,6 +293,8 @@ pub(super) struct DocumentSession<R: RemoteContent = RemoteFileReadResult> {
     remote_conflict: Option<R>,
     /// 当前配置中的 SSH 连接身份已与打开页签时不同；此页签只允许查看，不允许保存。
     remote_source_invalid: bool,
+    /// 见 [`Self::with_source_read_only`]。
+    source_read_only: bool,
     load_generation: u64,
 }
 
@@ -319,8 +321,16 @@ impl<R: RemoteContent> DocumentSession<R> {
             remote_baseline: None,
             remote_conflict: None,
             remote_source_invalid: false,
+            source_read_only: false,
             load_generation: 0,
         }
+    }
+
+    /// 来源本身只读(项目外的文件,见 `DocumentSource::Local::external`):不论内容怎么解码,
+    /// 编辑器都不许改、保存一律不存。
+    pub(super) fn with_source_read_only(mut self, read_only: bool) -> Self {
+        self.source_read_only = read_only;
+        self
     }
 
     // ── 读数(渲染与视图判定用) ─────────────────────────────
@@ -381,12 +391,19 @@ impl<R: RemoteContent> DocumentSession<R> {
             .map_or(TextEncoding::Utf8, |result| result.encoding)
     }
 
-    /// 解码有损、只读打开:编辑器不许改,Ctrl+S 静默不存(见
-    /// [`FileContentResult::read_only`])。
+    /// 只读打开:编辑器不许改,Ctrl+S 静默不存。来源只读(项目外的文件,见
+    /// [`Self::with_source_read_only`]),或解码有损(见 [`FileContentResult::read_only`])。
     pub(super) fn read_only(&self) -> bool {
-        self.result
-            .as_ref()
-            .is_some_and(FileContentResult::read_only)
+        self.source_read_only
+            || self
+                .result
+                .as_ref()
+                .is_some_and(FileContentResult::read_only)
+    }
+
+    /// 只读是因为来源(项目外的文件),而不是解码有损。
+    pub(super) fn source_read_only(&self) -> bool {
+        self.source_read_only
     }
 
     /// 外部改动提示条的「保留我的」:收起提示条、草稿照旧,下次保存覆盖磁盘上的版本
@@ -647,7 +664,7 @@ impl<R: RemoteContent> DocumentSession<R> {
     /// 例外:文件已被删除([`Orphan::Deleted`])时草稿与基线相同也照存 —— 这时保存的
     /// 意思是「按原路径把它建回来」,不存就什么都没发生。
     pub(super) fn prepare_save(&mut self, text: &str) -> bool {
-        // 只读(解码有损)的也静默不存:写回会把原文件写坏
+        // 只读的也静默不存:解码有损的写回会把原文件写坏,项目外的文件只给看
         let unchanged = text == self.saved && self.orphan != Some(Orphan::Deleted);
         if self.saving || self.read_only() || unchanged {
             return false;

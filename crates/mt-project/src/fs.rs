@@ -306,6 +306,50 @@ pub fn is_viewable_file(project_root: &Path, path: &Path) -> bool {
     verify_followed_under_project_root(project_root, path).is_ok_and(|p| p.is_file())
 }
 
+/// 项目根**之外**的本地文件:返回跟随链接后的真实路径,文件页以它所在目录为读盘围栏、
+/// 只读打开(GUI 会话里 agent 读过的 `~/.claude/...`、`~/.agents/skills/...` 之类)。
+///
+/// 项目里能开的(见 [`is_viewable_file`])、相对路径、不存在的、不是文件的一律 `None`,
+/// 照旧交给项目根那道校验(该报什么错还报什么错)。
+///
+/// Windows 上的网络共享只认与项目根同一个共享(`\\server\share`;WSL 项目即同一发行版)下的:
+/// 别的主机一 stat 就是一次 SMB 连接、交出 NTLM 凭据,点一下文件不该发生这种事。
+pub fn external_viewable_file(project_root: &Path, path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    if cfg!(windows)
+        && let Some(share) = unc_share(&path.to_string_lossy())
+        && unc_share(&project_root.to_string_lossy()).as_deref() != Some(share.as_str())
+    {
+        return None;
+    }
+    if is_viewable_file(project_root, path) {
+        return None;
+    }
+    let real = mt_core::path::canonicalize(path).ok()?;
+    real.is_file().then_some(real)
+}
+
+/// Windows 网络路径的 `server\share`(小写),不是网络路径返回 `None`。`\\?\C:\` 这类本机的
+/// 扩展长度写法不算,`\\?\UNC\server\share` 算。
+fn unc_share(path: &str) -> Option<String> {
+    let rest = if let Some(rest) = path
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.strip_prefix("//?/"))
+    {
+        rest.strip_prefix(r"UNC\")
+            .or_else(|| rest.strip_prefix("UNC/"))?
+    } else {
+        path.strip_prefix(r"\\")
+            .or_else(|| path.strip_prefix("//"))?
+    };
+    let mut parts = rest.split(['\\', '/']).filter(|s| !s.is_empty());
+    let server = parts.next()?;
+    let share = parts.next().unwrap_or("");
+    Some(format!("{server}\\{share}").to_lowercase())
+}
+
 /// 过滤出有效的目录路径（用于拖拽添加项目时验证）
 pub fn filter_directories(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.into_iter().filter(|p| p.is_dir()).collect()
@@ -1596,6 +1640,89 @@ mod tests {
 
         fs::remove_dir_all(&root).ok();
         fs::remove_dir_all(&other).ok();
+    }
+
+    /// 项目外的文件给真实路径,以它所在目录为围栏读得出来;项目内的、相对的、不存在的、目录都不算。
+    #[test]
+    fn 项目外的文件给真实路径_以所在目录为围栏可读() {
+        let (root, inner) = make_test_project();
+        let other = make_external_dir("viewable");
+        let outside = other.join("SKILL.md");
+        fs::write(&outside, "# skill").unwrap();
+
+        let real = external_viewable_file(&root, &outside).expect("项目外的文件");
+        assert!(real.is_absolute() && real.ends_with("SKILL.md"), "{real:?}");
+        let fence = real.parent().unwrap();
+        assert_eq!(read_file_content(fence, &real).unwrap().content, "# skill");
+
+        assert_eq!(external_viewable_file(&root, &inner), None, "项目内照旧");
+        assert_eq!(
+            external_viewable_file(&root, Path::new("inside.txt")),
+            None,
+            "相对路径不认"
+        );
+        assert_eq!(
+            external_viewable_file(&root, &other.join("missing.md")),
+            None,
+            "不存在"
+        );
+        assert_eq!(external_viewable_file(&root, &other), None, "目录不算");
+
+        fs::remove_dir_all(&root).ok();
+        fs::remove_dir_all(&other).ok();
+    }
+
+    /// 项目里指到项目外的链接:按链接目标的真实路径算项目外(以前文件页直接报不在项目根内)。
+    #[test]
+    fn 项目内指到项目外的链接按真实目标算项目外() {
+        let (root, _) = make_test_project();
+        let other = make_external_dir("link-target");
+        let target = other.join("t.txt");
+        fs::write(&target, "t").unwrap();
+        let link = root.join("link.txt");
+        if !try_create_symlink(&target, &link, false) {
+            // Windows 没开发者模式时建不了符号链接
+            fs::remove_dir_all(&root).ok();
+            fs::remove_dir_all(&other).ok();
+            return;
+        }
+        let real = external_viewable_file(&root, &link).expect("链接目标在项目外");
+        assert_eq!(real, mt_core::path::canonicalize(&target).unwrap());
+        fs::remove_dir_all(&root).ok();
+        fs::remove_dir_all(&other).ok();
+    }
+
+    /// 网络共享:只认与项目根同一个共享下的(WSL 项目即同一发行版),别的主机不 stat。
+    #[test]
+    fn 网络共享路径只认项目根同一个共享() {
+        assert_eq!(
+            unc_share(r"\\wsl.localhost\Ubuntu\home\u\proj").as_deref(),
+            Some(r"wsl.localhost\ubuntu")
+        );
+        assert_eq!(
+            unc_share("//Server/Share/a/b.md").as_deref(),
+            Some(r"server\share")
+        );
+        assert_eq!(
+            unc_share(r"\\?\UNC\server\share\x").as_deref(),
+            Some(r"server\share")
+        );
+        assert_eq!(unc_share(r"\\?\C:\x\y.md"), None, "本机扩展长度写法不算");
+        assert_eq!(unc_share(r"C:\x\y.md"), None);
+        assert_eq!(unc_share("/home/u/x.md"), None);
+
+        #[cfg(windows)]
+        {
+            let (root, _) = make_test_project();
+            // 别的主机:不 stat、直接不认(这台主机不存在,真去连会卡上好几秒)
+            let started = std::time::Instant::now();
+            assert_eq!(
+                external_viewable_file(&root, Path::new(r"\\mt-no-such-host\share\x.md")),
+                None
+            );
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+            fs::remove_dir_all(&root).ok();
+        }
     }
 
     #[test]

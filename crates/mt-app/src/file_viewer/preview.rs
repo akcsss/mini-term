@@ -1108,17 +1108,25 @@ impl FileViewer {
                     DocumentSource::Local {
                         project_id,
                         project_root,
+                        external,
                         ..
                     } => {
                         if !path.is_file() {
                             show_alert(t("fileViewer", "linkTargetMissing"), target, window, cx);
                             return;
                         }
-                        DocumentSource::Local {
-                            project_id: project_id.clone(),
-                            project_root: project_root.clone(),
-                            path,
-                        }
+                        // 按项目根重新判一次项目里 / 项目外:项目外文档的 `project_root` 只是它
+                        // 所在的目录,链接可能指回项目里;项目里的文档也可能链到项目外
+                        let root = if *external {
+                            crate::store::AppStore::global(cx)
+                                .read(cx)
+                                .project(project_id)
+                                .map(|project| PathBuf::from(&project.path))
+                                .unwrap_or_else(|| project_root.clone())
+                        } else {
+                            project_root.clone()
+                        };
+                        crate::workbench_area::local_document_source(project_id.clone(), root, path)
                     }
                     DocumentSource::Remote {
                         project_id,
