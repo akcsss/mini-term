@@ -442,7 +442,10 @@ const EXPECTED_NAMESPACES: usize = 40;
 /// 文件块标题栏支持点击折叠/展开文件块：`fileTree.header.{collapsePanel,expandPanel}`（+2）→ 2742。
 /// GUI 会话接入 pi（`pi --mode rpc`）：续接时找不到会话文件的提示 `agentSession.noticePiSessionMissing`（+1）→ 2743。
 /// 项目外的文件在文件页只读打开（GUI 会话工具行 / 链接点开 `~/.claude` 等）：`fileViewer.externalReadOnly`（+1）→ 2744。
-const EXPECTED_ENTRIES_PER_LANG: usize = 2744;
+/// 移除设置 → 外观「AI 聊天界面」板块并将「运行中按 Enter」迁入设置 → 快捷键：回收
+/// `settings.appearance.chat*`（−36），新增 `settings.shortcuts.{aiChat,chatRunningEnter,
+/// chatRunningEnterDesc,chatEnterQueue,chatEnterSteer}`（+5）→ 2713。
+const EXPECTED_ENTRIES_PER_LANG: usize = 2713;
 /// TS 侧 `locales/index.ts` 收编的全部命名空间，手抄一份放这里做交叉验证 ——
 /// 只信生成器的话，「某个 ns 文件整体没被读到」这种错会一起漏过去。
 const TS_NAMESPACES: &[&str] = &[

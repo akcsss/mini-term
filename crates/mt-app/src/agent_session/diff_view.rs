@@ -10,7 +10,7 @@
 //!   自动换行、hunk 之间细分隔线，行号只在补丁带真行号时显示（编辑工具合成的补丁不显示）；
 //! - **回合汇总卡**（[`render_turn_diff_summary_card`]）：`rounded-lg border p-2 text-xs` 弱色；
 //!   头「N changed files」+ `+A -R` + Partial diff + 悬停才出现的 EyeOff「隐藏」（写设置
-//!   `chat_show_turn_diffs = false` + toast，设置 → 外观可恢复）；文件行 = 20px 类型徽标 + 文件名 +
+//!   `chat_show_turn_diffs = false` + toast）；文件行 = 20px 类型徽标 + 文件名 +
 //!   目录 + `+a -r · 类型`（删除的写「已删除」、不可点），点行打开文件，右侧独立 `›` 展开该文件
 //!   每次编辑的 diff 行（默认展开）；超 20 个文件「Show N more」。
 //!
