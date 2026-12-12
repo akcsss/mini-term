@@ -40,11 +40,11 @@ use gpui::{App, Window, WindowAppearance};
 use mt_config::AppConfig;
 use mt_ui::TerminalTheme;
 use mt_ui::theme_bridge::{
-    self, Appearance, BackgroundArt, ThemePackListing, ThemeTokens, builtin_dark_terminal_theme,
-    builtin_terminal_theme, switch_to_builtin, switch_to_theme_pack,
+    self, Appearance, BackgroundArt, SyntaxThemePack, ThemePackListing, ThemeTokens,
+    builtin_dark_terminal_theme, builtin_terminal_theme, switch_to_builtin, switch_to_theme_pack,
 };
 
-use crate::ui::Palette;
+use crate::ui::{Palette, ThemeExtras};
 
 /// 一次主题装配的产物。
 pub struct AppliedTheme {
@@ -54,6 +54,10 @@ pub struct AppliedTheme {
     pub appearance: Appearance,
     /// 壳配色。
     pub palette: Palette,
+    /// 主题包附加视觉样式（圆角 / 阴影 / 毛玻璃 / 遮罩 / GUI 会话定制）。
+    pub extras: ThemeExtras,
+    /// 主题包代码语法高亮覆盖（内置外观时全为 None）。
+    pub syntax: SyntaxThemePack,
     /// 终端配色(已经过 `terminalFollowTheme` 这一闸)。
     pub terminal: TerminalTheme,
     /// 有背景图时的氛围层参数。落进 `AppStore::background_art`,由 `Workspace`
@@ -110,23 +114,16 @@ pub fn list_packs() -> Vec<ThemePackListing> {
 ///   [`builtin_tokens`] 这份内置调色板的映射,上游组件才与自绘面板同色)。
 pub fn apply(config: &AppConfig, window: Option<&mut Window>, cx: &mut App) -> AppliedTheme {
     let applied = apply_inner(config, window, cx);
-    // 代码高亮配色跟着壳配色走(见 [`install_highlight_theme`])。放在这里而不是
-    // 三个 return 分支里各写一遍 —— 装配入口只有一个,高亮表也只在这一处装。
-    install_highlight_theme(&applied.palette, applied.appearance, cx);
-    // 弹窗遮罩:两条路的 token 映射给的都是「背景色 55% alpha」,而原版所有 Modal
-    // 统一压 `bg-black/50`(`Modal.tsx:171`,亮暗两套同值)—— 亮色下尤其差得远
-    // (白底 55% 根本压不住底下的内容)。Dialog/Sheet 渲染时读的是
-    // `cx.theme().overlay`,必须放在 apply_inner **之后** ——
-    // switch_to_builtin/switch_to_theme_pack 都会从基线重置整套 colors。
-    //
-    // 这里曾经还补一条 `theme.colors.link`:内置主题那条路当时把全局主题恢复成
-    // 组件库出厂值,link 是它自己的蓝。现在内置也走 [`builtin_tokens`] → token
-    // 映射(`put("link", accent)`),与皮肤路径同源,补丁已无事可做,删掉。
-    // md 行内 code 的字与底由 `file_viewer` / `session_panel` 两处
-    // `preview_text_style` 经 `TextViewStyle.inline_code` 直接给(0.6.2 起有此钩子)。
+    // 代码高亮配色跟着壳配色与主题包 syntax 覆盖走(见 [`install_highlight_theme`])。
+    install_highlight_theme(&applied.palette, applied.appearance, &applied.syntax, cx);
+    // 弹窗遮罩:支持主题包 `effects.overlayScrim` 覆写，默认仍压 `black/50`。
     {
         let theme = gpui_component::Theme::global_mut(cx);
-        theme.colors.overlay = gpui::hsla(0.0, 0.0, 0.0, 0.5);
+        theme.colors.overlay = applied
+            .extras
+            .surface
+            .overlay_scrim
+            .unwrap_or_else(|| gpui::hsla(0.0, 0.0, 0.0, 0.5));
     }
     // 上面两处都是直接改 `Theme::global_mut`,而 Base 层(gpui-base)手里有自己的一份:
     // `TextViewDefaults` 的代码块高亮器是 `Theme::change` 那一刻按**当时**的
@@ -147,6 +144,12 @@ fn apply_inner(config: &AppConfig, mut window: Option<&mut Window>, cx: &mut App
                 return AppliedTheme {
                     appearance: applied.appearance,
                     palette: Palette::from_pack(&applied),
+                    extras: ThemeExtras {
+                        surface: applied.surface_style,
+                        chat: applied.chat,
+                        from_pack: true,
+                    },
+                    syntax: applied.syntax,
                     // 终端不跟随主题时用内置暗色 —— 与旧版一字不差
                     terminal: if follow {
                         applied.terminal.clone()
@@ -167,6 +170,8 @@ fn apply_inner(config: &AppConfig, mut window: Option<&mut Window>, cx: &mut App
                 return AppliedTheme {
                     appearance,
                     palette,
+                    extras: ThemeExtras::default(),
+                    syntax: SyntaxThemePack::default(),
                     terminal: builtin_terminal(appearance, follow),
                     background: None,
                     failed_pack: Some(theme_id.to_string()),
@@ -181,6 +186,8 @@ fn apply_inner(config: &AppConfig, mut window: Option<&mut Window>, cx: &mut App
     AppliedTheme {
         appearance,
         palette,
+        extras: ThemeExtras::default(),
+        syntax: SyntaxThemePack::default(),
         terminal: builtin_terminal(appearance, follow),
         background: None,
         failed_pack: None,
@@ -245,9 +252,18 @@ fn builtin_tokens(palette: &Palette) -> ThemeTokens {
 /// `ThemeStyle` 的三个字段是**私有**的(`highlighter/registry.rs:201-205`),
 /// 组件库只留了 serde 这一条构造路(它本来就是给 Zed 主题 JSON 用的)。
 /// 于是这里把颜色打成 `#rrggbbaa` 再 `from_value` —— 不是绕路,是唯一的公开入口。
-fn install_highlight_theme(palette: &Palette, appearance: Appearance, cx: &mut App) {
+fn install_highlight_theme(
+    palette: &Palette,
+    appearance: Appearance,
+    overrides: &SyntaxThemePack,
+    cx: &mut App,
+) {
     gpui_component::Theme::global_mut(cx).highlight_theme =
-        std::sync::Arc::new(highlight_theme_for(palette, appearance));
+        std::sync::Arc::new(highlight_theme_for_with_overrides(
+            palette,
+            appearance,
+            overrides,
+        ));
 }
 
 /// 正文字色与代码底的最低对比度(WCAG AA 正文档)。
@@ -346,9 +362,19 @@ fn readable_on(
 }
 
 /// 按壳配色算出整张语法高亮表(纯函数,单测直接调)。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn highlight_theme_for(
     palette: &Palette,
     appearance: Appearance,
+) -> gpui_component::highlighter::HighlightTheme {
+    highlight_theme_for_with_overrides(palette, appearance, &SyntaxThemePack::default())
+}
+
+/// 按壳配色 + 主题包 `syntax.*` 覆盖算出整张语法高亮表(纯函数,单测直接调)。
+pub(crate) fn highlight_theme_for_with_overrides(
+    palette: &Palette,
+    appearance: Appearance,
+    overrides: &SyntaxThemePack,
 ) -> gpui_component::highlighter::HighlightTheme {
     use gpui_component::ThemeMode;
     use gpui_component::highlighter::{HighlightTheme, HighlightThemeStyle, SyntaxColors};
@@ -385,16 +411,16 @@ pub(crate) fn highlight_theme_for(
     let faint = |c: gpui::Hsla| readable_on(c, ink, &surfaces, CODE_FAINT_MIN_CONTRAST);
     let plain = |c: gpui::Hsla| style(body(c), false, false);
 
-    // 九组,逐条对着 `CodeEditor.tsx:75-103` 的 tag 清单分派
-    let keyword = plain(palette.color_ai); // --syn-keyword
-    let string = plain(palette.color_success); // --syn-string
-    let number = plain(palette.color_warning); // --syn-number(含 bool/null/atom/self)
-    let function = plain(palette.color_file); // --syn-function
-    let type_ = plain(palette.color_folder); // --syn-type(含 class/namespace/annotation)
-    let property = plain(palette.color_info); // --syn-property(含 attribute/label/link)
-    let tag = plain(palette.color_error); // --syn-tag
-    let comment = style(faint(palette.text_muted), true, false); // --syn-comment,原版带斜体
-    let operator = style(faint(palette.text_secondary), false, false); // --syn-operator(含 punctuation/bracket)
+    // 九组,逐条对着 `CodeEditor.tsx:75-103` 的 tag 清单分派；主题包 `syntax.*` 优先，再经对比度兜底
+    let keyword = plain(overrides.keyword.unwrap_or(palette.color_ai)); // --syn-keyword
+    let string = plain(overrides.string.unwrap_or(palette.color_success)); // --syn-string
+    let number = plain(overrides.number.unwrap_or(palette.color_warning)); // --syn-number(含 bool/null/atom/self)
+    let function = plain(overrides.function.unwrap_or(palette.color_file)); // --syn-function
+    let type_ = plain(overrides.type_name.unwrap_or(palette.color_folder)); // --syn-type(含 class/namespace/annotation)
+    let property = plain(overrides.property.unwrap_or(palette.color_info)); // --syn-property(含 attribute/label/link)
+    let tag = plain(overrides.tag.unwrap_or(palette.color_error)); // --syn-tag
+    let comment = style(faint(overrides.comment.unwrap_or(palette.text_muted)), true, false); // --syn-comment,原版带斜体
+    let operator = style(faint(overrides.operator.unwrap_or(palette.text_secondary)), false, false); // --syn-operator(含 punctuation/bracket)
     let primary = plain(palette.text_primary);
 
     let mut syntax = SyntaxColors::default();
@@ -661,5 +687,42 @@ mod tests {
         let p = Palette::from_pack(&applied);
         assert_eq!(p.color_error, Palette::light().color_error);
         assert_eq!(p.color_folder, Palette::light().color_folder);
+    }
+
+    #[test]
+    fn 扩展语义色与语法高亮_diff_覆盖生效且保持对比度() {
+        let json = minimal_pack_json(
+            r##",
+              "syntax": {
+                "keyword": "#ff79c6",
+                "string": "#50fa7b",
+                "comment": "#556070"
+              },
+              "diff": {
+                "addText": "#50fa7b",
+                "delText": "#ff5555",
+                "modText": "#8be9fd"
+              }
+            "##,
+        )
+        .replace(
+            r##""line": "#404040""##,
+            r##""line": "#404040", "error": "#ff5555", "ai": "#bd93f9""##,
+        );
+        let def = theme_bridge::parse_theme_pack("t", &json).unwrap();
+        let applied = theme_bridge::resolve_theme_pack(&def, None);
+        let p = Palette::from_pack(&applied);
+        assert_ne!(p.color_error, Palette::dark().color_error);
+        assert_ne!(p.color_ai, Palette::dark().color_ai);
+        assert_eq!(p.diff_add_text, applied.diff.add_text.unwrap());
+        assert_eq!(p.diff_del_text, applied.diff.del_text.unwrap());
+        assert_eq!(p.diff_mod_text, applied.diff.mod_text.unwrap());
+
+        let hl = highlight_theme_for_with_overrides(&p, Appearance::Dark, &applied.syntax);
+        let kw = hl.style.syntax.style("keyword").and_then(|s| s.color).unwrap();
+        let surfaces = code_surfaces(&p);
+        for bg in surfaces {
+            assert!(contrast(kw, bg) >= CODE_TEXT_MIN_CONTRAST);
+        }
     }
 }

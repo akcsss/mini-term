@@ -729,24 +729,27 @@ fn dim_alphas(layers: &[(f32, bool)], base: f32) -> Vec<f32> {
         .collect()
 }
 
-/// 上游面板的阴影(`shadow_xl` 的等价物,两层各 10% 黑)。
+/// 上游面板的阴影(`shadow_xl` 的等价物,两层各 10% 黑)，按当前主题 `shadowStrength` 缩放。
 fn panel_shadows() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: hsla(0., 0., 0., 0.1),
-            offset: point(px(0.), px(20.)),
-            blur_radius: px(25.),
-            spread_radius: px(-5.),
-            inset: false,
-        },
-        BoxShadow {
-            color: hsla(0., 0., 0., 0.1),
-            offset: point(px(0.), px(8.)),
-            blur_radius: px(10.),
-            spread_radius: px(-6.),
-            inset: false,
-        },
-    ]
+    crate::ui::scale_shadows(
+        vec![
+            BoxShadow {
+                color: hsla(0., 0., 0., 0.1),
+                offset: point(px(0.), px(20.)),
+                blur_radius: px(25.),
+                spread_radius: px(-5.),
+                inset: false,
+            },
+            BoxShadow {
+                color: hsla(0., 0., 0., 0.1),
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(10.),
+                spread_radius: px(-6.),
+                inset: false,
+            },
+        ],
+        crate::ui::shadow_strength(),
+    )
 }
 
 /// 渲染时一层要的东西(从栈里拷出来,调 builder 时不借着全局)。

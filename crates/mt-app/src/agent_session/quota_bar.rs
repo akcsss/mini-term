@@ -29,7 +29,7 @@ fn tone_colors(tone: QuotaTone, tokens: ChatTokens) -> (Hsla, Hsla) {
     match tone {
         QuotaTone::Critical => (tokens.error, tokens.error),
         QuotaTone::Warning => (tokens.warning, tokens.warning),
-        QuotaTone::Normal => (ui::with_alpha(tokens.text_strong, 0.48), tokens.text_muted),
+        QuotaTone::Normal => (tokens.progress_fill, tokens.text_muted),
     }
 }
 

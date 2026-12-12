@@ -341,6 +341,7 @@ impl AppStore {
             tracing::warn!("[store] 主题包 {failed} 本次不可用,已回落内置外观(配置未改盘)");
         }
         crate::ui::set_palette(applied.palette);
+        crate::ui::set_theme_extras(applied.extras);
         self.background_art = applied.background;
         self.terminal_theme = applied.terminal.clone();
 
@@ -353,6 +354,7 @@ impl AppStore {
             let theme = applied.terminal.clone();
             entity.update(cx, |pane, cx| pane.set_theme(theme, cx));
         }
+        cx.refresh_windows();
         cx.changed(StoreEvent::Config(ConfigSection::Appearance));
     }
 

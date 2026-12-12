@@ -58,6 +58,12 @@ pub(super) struct ThemeCard {
     terminal_surface: Hsla,
     accent: Hsla,
     text: Hsla,
+    /// 迷你预览的圆角与 GUI 会话用户气泡风格缩影（来自 `effects.surfaceRadius` 与 `chat`）。
+    preview_radius: f32,
+    chat_bubble_bg: Hsla,
+    chat_bubble_border: Hsla,
+    chat_user_style: mt_ui::theme_bridge::ChatUserStyle,
+    chat_themed_accent: bool,
     /// 背景图氛围层参数(包里没声明 / 文件不在盘上 = `None`)。
     ///
     /// 与窗口级那一层(`main.rs` 的 `mt_ui::background_art`)**是同一份数据、
@@ -80,6 +86,24 @@ impl ThemeCard {
     fn from_listing(listing: &ThemePackListing) -> Self {
         let ThemePackListing { theme_id, def, dir } = listing;
         let applied = resolve_theme_pack(def, Some(dir));
+        let accent = applied.color(ThemeSlot::Accent);
+        let text = applied.color(ThemeSlot::Text);
+        let panel_alt = applied.color(ThemeSlot::PanelAlt);
+        let preview_radius = applied
+            .surface_style
+            .surface_radius
+            .map(|r| (r * 0.35).clamp(1.0, 6.0))
+            .unwrap_or(3.0);
+        let chat_bubble_bg = applied
+            .chat
+            .user_bubble_bg
+            .unwrap_or_else(|| ui::with_alpha(panel_alt, 0.86));
+        let chat_bubble_border = applied
+            .chat
+            .user_bubble_border
+            .unwrap_or_else(|| ui::with_alpha(accent, 0.45));
+        let chat_themed_accent =
+            applied.chat.accent_mode == mt_ui::theme_bridge::ChatAccentMode::Themed;
         Self {
             theme_id: theme_id.clone(),
             name: def.name.clone(),
@@ -91,8 +115,13 @@ impl ThemeCard {
             // 终端底色直接取成品:带图的包这里已经是 `background × terminalOpacity`,
             // 不带图的包是作者声明的 `terminal.background` 原色(不透明)
             terminal_surface: applied.terminal.background,
-            accent: applied.color(ThemeSlot::Accent),
-            text: applied.color(ThemeSlot::Text),
+            accent,
+            text,
+            preview_radius,
+            chat_bubble_bg,
+            chat_bubble_border,
+            chat_user_style: applied.chat.user_style,
+            chat_themed_accent,
             // 图找不找得到由 `resolve_theme_pack` 判(它按不到图 = 没有背景图处理,
             // 与真实应用时同一条判据),这里不再自己 `is_file()` 一遍
             art: applied.background.clone(),
@@ -803,7 +832,7 @@ impl SettingsView {
                         .child(mt_ui::background_art(art).prepared_image(thumb)),
                 )
             })
-            // 迷你侧栏(带包声明的 surfaceOpacity)
+            // 迷你侧栏(带包声明的 surfaceOpacity 与圆角风格)
             .child(
                 div()
                     .absolute()
@@ -811,7 +840,7 @@ impl SettingsView {
                     .top(px(6.0))
                     .bottom(px(6.0))
                     .w(px(48.0))
-                    .rounded(px(3.0))
+                    .rounded(px(card.preview_radius))
                     .px(px(6.0))
                     .py(px(4.0))
                     .flex()
@@ -826,7 +855,7 @@ impl SettingsView {
                     .child(mini_bar(22.0, card.text, 0.32))
                     .child(mini_bar(26.0, card.text, 0.24)),
             )
-            // 迷你终端区(带包声明的 terminalOpacity + 提示符)
+            // 迷你主区(含终端提示符 + GUI 会话用户消息缩影，展示气泡/竖线/通栏与圆角差异)
             .child(
                 div()
                     .absolute()
@@ -834,12 +863,12 @@ impl SettingsView {
                     .right(px(6.0))
                     .top(px(6.0))
                     .bottom(px(6.0))
-                    .rounded(px(3.0))
+                    .rounded(px(card.preview_radius))
                     .px(px(6.0))
                     .py(px(4.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .bg(card.terminal_surface)
                     .child(
                         div()
@@ -849,10 +878,80 @@ impl SettingsView {
                             .child(div().text_color(card.accent).child("\u{276f}"))
                             .child(div().text_color(card.text).child("Aa 字")),
                     )
-                    // 同上:多两行「输出」把 16:9 的框填满
-                    .child(mini_bar(40.0, card.text, 0.5))
-                    .child(mini_bar(56.0, card.text, 0.34))
-                    .child(mini_bar(30.0, card.text, 0.24)),
+                    // 迷你 GUI 会话用户消息缩影：一眼看出 Bubble / Stripe / Flat 与圆角个性
+                    .child({
+                        let is_bubble =
+                            card.chat_user_style == mt_ui::theme_bridge::ChatUserStyle::Bubble;
+                        let is_stripe =
+                            card.chat_user_style == mt_ui::theme_bridge::ChatUserStyle::Stripe;
+                        div()
+                            .w_full()
+                            .flex()
+                            .when(is_bubble, |el| el.justify_end())
+                            .child(
+                                div()
+                                    .relative()
+                                    .overflow_hidden()
+                                    .when(is_bubble, |el| el.w(px(58.0)))
+                                    .when(!is_bubble, |el| el.w_full())
+                                    .h(px(12.0))
+                                    .rounded(px(card.preview_radius))
+                                    .bg(card.chat_bubble_bg)
+                                    .border_1()
+                                    .border_color(card.chat_bubble_border)
+                                    .px(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .when(is_stripe, |el| {
+                                        el.pl(px(6.0)).child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .top_0()
+                                                .bottom_0()
+                                                .w(px(2.0))
+                                                .bg(if card.chat_themed_accent {
+                                                    card.accent
+                                                } else {
+                                                    card.chat_bubble_border
+                                                }),
+                                        )
+                                    })
+                                    .child(mini_bar(34.0, card.text, 0.72)),
+                            )
+                    })
+                    // 迷你助手输出与底栏指示
+                    .child(mini_bar(56.0, card.text, 0.42))
+                    .child(mini_bar(36.0, card.text, 0.28))
+                    .child(
+                        div()
+                            .mt_auto()
+                            .w_full()
+                            .h(px(10.0))
+                            .rounded(px(card.preview_radius))
+                            .border_1()
+                            .border_color(if card.chat_themed_accent {
+                                ui::with_alpha(card.accent, 0.55)
+                            } else {
+                                ui::with_alpha(card.text, 0.16)
+                            })
+                            .bg(card.panel_surface)
+                            .px(px(3.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(mini_bar(28.0, card.text, 0.3))
+                            .child(
+                                div()
+                                    .size(px(6.0))
+                                    .rounded_full()
+                                    .bg(if card.chat_themed_accent {
+                                        card.accent
+                                    } else {
+                                        card.text
+                                    }),
+                            ),
+                    ),
             );
 
         div()

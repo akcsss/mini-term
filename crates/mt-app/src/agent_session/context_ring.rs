@@ -25,19 +25,21 @@ use mt_ui::wave::WaveExt as _;
 use super::AgentSessionView;
 use super::theme::{ChatTokens, ChatTypography};
 
-/// 按是否达到临界线（`>= 90%`）返回圆环与百分比文本颜色（对齐 orca 单红线阈值）。
+/// 按是否达到临界线（`>= 90%`）返回圆环与百分比文本颜色（临界红；常规色跟随主题包设置）。
 pub(super) fn ring_color(critical: bool, tokens: ChatTokens) -> Hsla {
     if critical {
         tokens.error
     } else {
-        tokens.text_muted
+        tokens.ring_accent
     }
 }
 
-/// 进度条填充色：临界红，其余前景色（对齐 orca `critical ? bg-destructive : bg-foreground`）。
+/// 进度条填充色：临界红，themed 模式取进度强调色，其余前景色。
 pub(super) fn progress_bar_color(critical: bool, tokens: ChatTokens) -> Hsla {
     if critical {
         tokens.error
+    } else if tokens.themed_accent {
+        tokens.progress_fill
     } else {
         tokens.text_strong
     }

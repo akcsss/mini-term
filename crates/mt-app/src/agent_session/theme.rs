@@ -15,6 +15,7 @@ use gpui::{Hsla, Rgba, px};
 use mt_app_core::agent_session::{
     ChatContentWidth, ChatTypeScale, chat_contrast_mix, chat_strong_mix,
 };
+use mt_ui::theme_bridge::{ChatAccentMode, ChatThemePack, ChatUserStyle, ThemeSurfaceStyle};
 
 use crate::ui;
 
@@ -248,10 +249,10 @@ pub(super) struct ChatTokens {
     /// 查找高亮 / 当前项（黄 50% / 橙 60%）。
     pub search_match_bg: Hsla,
     pub search_current_bg: Hsla,
-    /// primary（单色强调前景）与其上的文字色（画布）。
+    /// primary（单色强调前景或主题 accent）与其上的文字色。
     pub accent: Hsla,
     pub primary_fg: Hsla,
-    /// 选中底（= accent 9%）。
+    /// 选中底（= accent 9% 或主题 accent 淡底）。
     pub accent_subtle: Hsla,
     /// 主题自己的强调色（只留给确需品牌色的地方）。
     pub theme_accent: Hsla,
@@ -259,6 +260,78 @@ pub(super) struct ChatTokens {
     pub warning: Hsla,
     pub error: Hsla,
     pub attention: Hsla,
+    // ─── 主题包扩展风格与几何 ───
+    /// 用户消息呈现风格（右对齐气泡 / 左竖线卡片 / 全宽通栏条）。
+    pub user_style: ChatUserStyle,
+    /// 是否启用了主题强调色模式（`chat.accentMode == "themed"`）。
+    pub themed_accent: bool,
+    /// 用户消息正文色（默认 = `text_strong`，可由 `chat.userBubbleText` 覆盖）。
+    pub user_bubble_text: Hsla,
+    /// `Stripe` 风格用户消息左侧竖条色。
+    pub user_stripe_accent: Hsla,
+    /// 助手正文可选轻衬底与边框（`None` = 保持透明流式无框）。
+    pub assistant_surface_bg: Option<Hsla>,
+    pub assistant_surface_border: Option<Hsla>,
+    /// 输入卡聚焦态边框色（`monochrome` 模式等于恒定 `composer_border`；`themed` 模式自动或按声明高亮）。
+    pub composer_focus_border: Hsla,
+    /// 输入卡提醒光晕色（`composer_glow_shadow` 用）。
+    pub composer_glow: Hsla,
+    /// 额度条常规进度填充色。
+    pub progress_fill: Hsla,
+    /// 上下文环常规进度弧色。
+    pub ring_accent: Hsla,
+    /// 阴影强度倍率（来自 `effects.shadowStrength`，0.0 扁平 ~ 1.8 强影）。
+    pub shadow_strength: f32,
+    /// 几何圆角阶梯（px）：气泡 / 输入卡 / 代码块 / 交互卡 / 控件 / 弹层。
+    pub bubble_radius: f32,
+    pub composer_radius: f32,
+    pub code_radius: f32,
+    pub card_radius: f32,
+    pub control_radius: f32,
+    pub popover_radius: f32,
+}
+
+/// 在 `canvas_solid` 与 `opaque_fg` 中挑选相对 `bg` WCAG 对比度更高的前景色，
+/// 防止主题强调色偏亮或偏暗时按钮文字/图标糊掉。
+fn best_contrast_fg(bg: Hsla, a: Hsla, b: Hsla) -> Hsla {
+    if crate::theme::contrast(bg, a) >= crate::theme::contrast(bg, b) {
+        a
+    } else {
+        b
+    }
+}
+
+/// 按外置背景图与覆盖色规则解析表面色：
+/// - 无覆盖时使用推导色 `derived`，有图时套 `default_art_alpha`（或 `pack_surface_alpha`）；
+/// - 有覆盖色时：无图原样用（或补不透明），有图时若覆盖色不透明则套表面不透明度，若自带透明度则保底 `>= 0.72` 可读。
+fn resolve_surface(
+    override_color: Option<Hsla>,
+    derived_solid: Hsla,
+    has_bg_art: bool,
+    default_art_alpha: f32,
+    pack_surface_alpha: Option<f32>,
+) -> Hsla {
+    let art_alpha = pack_surface_alpha.unwrap_or(default_art_alpha);
+    match override_color {
+        Some(c) => {
+            if has_bg_art {
+                if c.a >= 0.999 {
+                    Hsla { a: art_alpha, ..c }
+                } else {
+                    Hsla {
+                        a: c.a.clamp(0.55, 1.0),
+                        ..c
+                    }
+                }
+            } else {
+                c
+            }
+        }
+        None => Hsla {
+            a: if has_bg_art { art_alpha } else { 1.0 },
+            ..derived_solid
+        },
+    }
 }
 
 impl ChatTokens {
@@ -271,12 +344,13 @@ impl ChatTokens {
         )
     }
 
-    /// 从当前 mini-term 主题色盘推导整套聊天配色 token，带对比度设置（50–150）。
+    /// 从当前 mini-term 主题色盘与外置主题包扩展样式推导整套聊天配色 token，带对比度设置（50–150）。
     pub fn resolve_with(has_bg_art: bool, contrast: u32) -> Self {
         let fg = ui::text_primary();
         let bg = ui::bg_base();
         let is_dark = bg.l < 0.5;
-        Self::from_theme(
+        let extras = ui::theme_extras();
+        Self::from_theme_with_pack(
             ThemeSources {
                 fg,
                 bg,
@@ -290,12 +364,37 @@ impl ChatTokens {
             is_dark,
             has_bg_art,
             contrast,
+            extras.from_pack.then_some(extras.chat),
+            extras.surface,
         )
     }
 
+    #[cfg(test)]
     pub fn from_theme(src: ThemeSources, is_dark: bool, has_bg_art: bool, contrast: u32) -> Self {
+        Self::from_theme_with_pack(
+            src,
+            is_dark,
+            has_bg_art,
+            contrast,
+            None,
+            ThemeSurfaceStyle::default(),
+        )
+    }
+
+    pub fn from_theme_with_pack(
+        src: ThemeSources,
+        is_dark: bool,
+        has_bg_art: bool,
+        contrast: u32,
+        pack: Option<ChatThemePack>,
+        surface_style: ThemeSurfaceStyle,
+    ) -> Self {
         let opaque_bg = Hsla { a: 1.0, ..src.bg };
         let opaque_fg = Hsla { a: 1.0, ..src.fg };
+        let opaque_accent = Hsla {
+            a: 1.0,
+            ..src.accent
+        };
         let fg_at = |p: f32| ui::with_alpha(opaque_fg, p);
         let pick = |light: f32, dark: f32| if is_dark { dark } else { light };
 
@@ -305,23 +404,60 @@ impl ChatTokens {
             opaque_bg
         };
 
-        // 透明外置背景图模式下，主画布保持单层通透（仅暗色叠极轻 3% 前景纱罩，不破坏终端区一致性），
-        // 卡片与输入卡底色保底 ≥80% 不透明度（orca ≥80% 规则），确保文字清晰可读。
-        let canvas_bg = if has_bg_art {
-            if is_dark {
-                fg_at(0.03)
-            } else {
-                gpui::transparent_black()
+        let pack_ref = pack.unwrap_or_default();
+        let themed = pack.is_some() && pack_ref.accent_mode == ChatAccentMode::Themed;
+        let pack_surface_alpha = pack.and_then(|p| p.surface_opacity);
+
+        // 透明外置背景图模式下，TerminalArea 根容器已铺一层半透明 `ui::bg_terminal()`：
+        // 默认主画布不叠加额外不透明底（仅暗色叠极轻 3% 前景轻纱，与实装版同通透度）；
+        // 仅当主题包显式声明 `chat.canvasBg` 或 `chat.canvasOpacity` 时才叠附加氛围层。
+        let canvas_bg = match (pack_ref.canvas_bg, pack_ref.canvas_opacity) {
+            (Some(c), Some(op)) => Hsla {
+                a: if has_bg_art { op } else { c.a },
+                ..c
+            },
+            (Some(c), None) => {
+                if has_bg_art && c.a >= 0.999 {
+                    Hsla { a: 0.14, ..c }
+                } else {
+                    c
+                }
             }
-        } else if is_dark {
-            // TerminalArea 已铺 bg_terminal()，无背景图时同样叠一层 5% fg 达成 orca 暗色 canvas 效果
-            fg_at(0.05)
-        } else {
-            gpui::transparent_black()
+            (None, Some(op)) => {
+                if has_bg_art {
+                    Hsla {
+                        a: op,
+                        ..canvas_solid
+                    }
+                } else if is_dark {
+                    fg_at(0.05)
+                } else {
+                    gpui::transparent_black()
+                }
+            }
+            (None, None) => {
+                if has_bg_art {
+                    if is_dark {
+                        fg_at(0.03)
+                    } else {
+                        gpui::transparent_black()
+                    }
+                } else if is_dark {
+                    // TerminalArea 已铺 bg_terminal()，无背景图时同样叠一层 5% fg 达成 orca 暗色 canvas 效果
+                    fg_at(0.05)
+                } else {
+                    gpui::transparent_black()
+                }
+            }
         };
+
         let solid = |p: f32| mix_srgb(canvas_solid, opaque_fg, p);
         let surface = |color: Hsla, art_alpha: f32| Hsla {
-            a: if has_bg_art { art_alpha } else { 1.0 },
+            a: if has_bg_art {
+                pack_surface_alpha.unwrap_or(art_alpha)
+            } else {
+                1.0
+            },
             ..color
         };
 
@@ -331,8 +467,177 @@ impl ChatTokens {
         let faint = muted * pick(1.0, 0.83);
         let hint = faint * pick(0.72, 0.67);
 
+        let text_strong = fg_at(strong_mix);
         let user_bubble_solid = solid(pick(0.04, 0.07));
+        let user_bubble_bg = resolve_surface(
+            pack_ref.user_bubble_bg,
+            user_bubble_solid,
+            has_bg_art,
+            0.84,
+            pack_surface_alpha,
+        );
+        let user_bubble_fade = Hsla {
+            a: 1.0,
+            ..user_bubble_bg
+        };
+        let user_bubble_border = pack_ref
+            .user_bubble_border
+            .unwrap_or_else(|| fg_at(pick(0.07, 0.06)));
+        let user_bubble_text = pack_ref.user_bubble_text.unwrap_or(text_strong);
+
+        let assistant_surface_bg = pack_ref.assistant_surface_bg.map(|c| {
+            if has_bg_art && c.a >= 0.999 {
+                Hsla {
+                    a: pack_surface_alpha.unwrap_or(0.84),
+                    ..c
+                }
+            } else {
+                c
+            }
+        });
+        let assistant_surface_border = pack_ref.assistant_surface_border;
+
+        let code_bg = resolve_surface(
+            pack_ref.code_bg,
+            solid(pick(0.02, 0.035)),
+            has_bg_art,
+            0.82,
+            pack_surface_alpha,
+        );
+        let code_header_bg = resolve_surface(
+            pack_ref.code_header_bg,
+            solid(pick(0.035, 0.055)),
+            has_bg_art,
+            0.86,
+            pack_surface_alpha,
+        );
+        let code_border = pack_ref.code_border.unwrap_or_else(|| fg_at(0.07));
+        let inline_code_bg = resolve_surface(
+            pack_ref.inline_code_bg,
+            solid(pick(0.04, 0.06)),
+            has_bg_art,
+            0.82,
+            pack_surface_alpha,
+        );
+        let inline_code_border = pack_ref
+            .inline_code_border
+            .unwrap_or_else(|| fg_at(pick(0.09, 0.08)));
+
+        let composer_bg = resolve_surface(
+            pack_ref.composer_bg,
+            if is_dark { solid(0.04) } else { opaque_bg },
+            has_bg_art,
+            0.86,
+            pack_surface_alpha,
+        );
+        let composer_border = pack_ref
+            .composer_border
+            .unwrap_or_else(|| fg_at(pick(0.11, 0.09)));
+        let composer_focus_border = pack_ref.composer_focus_border.unwrap_or_else(|| {
+            if themed {
+                ui::with_alpha(opaque_accent, pick(0.62, 0.56))
+            } else {
+                composer_border
+            }
+        });
+        let composer_glow = pack_ref.composer_glow.unwrap_or_else(|| {
+            if themed {
+                opaque_accent
+            } else {
+                text_strong
+            }
+        });
+
+        let card_bg = resolve_surface(
+            pack_ref.card_bg,
+            solid(0.04),
+            has_bg_art,
+            0.86,
+            pack_surface_alpha,
+        );
+        let border_card = pack_ref.card_border.unwrap_or_else(|| fg_at(0.07));
+        let popover_bg = resolve_surface(
+            pack_ref.popover_bg,
+            solid(0.04),
+            has_bg_art,
+            0.94,
+            pack_surface_alpha.map(|a| a.max(0.92)),
+        );
+
         let semantic = |color: Hsla| mix_srgb(opaque_fg, Hsla { a: 1.0, ..color }, 0.70);
+
+        let accent = if themed {
+            opaque_accent
+        } else {
+            fg_at(strong_mix)
+        };
+        let primary_fg = if themed {
+            best_contrast_fg(opaque_accent, canvas_solid, opaque_fg)
+        } else {
+            canvas_solid
+        };
+        let primary_hover = if themed {
+            ui::with_alpha(opaque_accent, 0.88)
+        } else {
+            fg_at(strong_mix * 0.90)
+        };
+        let accent_subtle = if themed {
+            ui::with_alpha(opaque_accent, pick(0.13, 0.16))
+        } else {
+            fg_at(0.09)
+        };
+        let ring = if themed {
+            ui::with_alpha(opaque_accent, 0.52)
+        } else {
+            fg_at(0.44)
+        };
+        let focus_ring = if themed {
+            ui::with_alpha(opaque_accent, 0.62)
+        } else {
+            fg_at(0.50)
+        };
+        let question_card_border = pack_ref.question_card_border.unwrap_or_else(|| {
+            if themed {
+                ui::with_alpha(opaque_accent, 0.36)
+            } else {
+                fg_at(strong_mix * 0.28)
+            }
+        });
+        let question_band = pack_ref.question_band_bg.unwrap_or_else(|| {
+            if themed {
+                ui::with_alpha(opaque_accent, pick(0.09, 0.12))
+            } else {
+                fg_at(strong_mix * 0.09)
+            }
+        });
+        let progress_fill = pack_ref.progress_fill.unwrap_or_else(|| {
+            if themed {
+                ui::with_alpha(opaque_accent, 0.78)
+            } else {
+                ui::with_alpha(text_strong, 0.48)
+            }
+        });
+        let ring_accent = pack_ref.progress_fill.unwrap_or_else(|| {
+            if themed {
+                ui::with_alpha(opaque_accent, 0.82)
+            } else {
+                fg_at(muted)
+            }
+        });
+        let user_stripe_accent = pack_ref.user_bubble_border.unwrap_or_else(|| {
+            if themed {
+                opaque_accent
+            } else {
+                fg_at(muted)
+            }
+        });
+
+        let base_r = surface_style.surface_radius;
+        let derive_r = |explicit: Option<f32>, factor: f32, max: f32, default: f32| -> f32 {
+            explicit
+                .or_else(|| base_r.map(|r| (r * factor).round().clamp(0.0, max)))
+                .unwrap_or(default)
+        };
 
         Self {
             is_dark,
@@ -341,38 +646,41 @@ impl ChatTokens {
             canvas_solid,
             header_bg: gpui::transparent_black(),
             text_body: fg_at(body_mix),
-            text_strong: fg_at(strong_mix),
+            text_strong,
             text_muted: fg_at(muted),
             text_subtle: fg_at(faint),
             text_hint: fg_at(hint),
             code_fg: fg_at(0.85),
-            user_bubble_bg: surface(user_bubble_solid, 0.84),
-            user_bubble_border: fg_at(pick(0.07, 0.06)),
-            user_bubble_fade: user_bubble_solid,
-            code_bg: surface(solid(pick(0.02, 0.035)), 0.82),
-            code_border: fg_at(0.07),
-            code_header_bg: surface(solid(pick(0.035, 0.055)), 0.86),
-            inline_code_bg: surface(solid(pick(0.04, 0.06)), 0.82),
-            inline_code_border: fg_at(pick(0.09, 0.08)),
-            composer_bg: surface(if is_dark { solid(0.04) } else { opaque_bg }, 0.86),
-            composer_border: fg_at(pick(0.11, 0.09)),
-            card_bg: surface(solid(0.04), 0.86),
-            popover_bg: surface(solid(0.04), 0.94),
+            user_bubble_bg,
+            user_bubble_border,
+            user_bubble_fade,
+            code_bg,
+            code_border,
+            code_header_bg,
+            inline_code_bg,
+            inline_code_border,
+            composer_bg,
+            composer_border,
+            card_bg,
+            popover_bg,
             muted_bg: fg_at(0.07),
             border_soft: fg_at(0.07),
-            border_card: fg_at(0.07),
+            border_card,
             hover_bg: fg_at(0.09),
             pill_bg: fg_at(0.07),
-            ring: fg_at(0.44),
-            focus_ring: fg_at(0.50),
+            ring,
+            focus_ring,
             question_option_border: fg_at(pick(0.16, 0.12)),
-            // primary 是单色强调前景（fg × strong），`primary/N` = 再乘 N%
-            question_card_border: fg_at(strong_mix * 0.28),
-            question_band: fg_at(strong_mix * 0.09),
+            question_card_border,
+            question_band,
             chip_bg: fg_at(0.05),
             chip_hover_bg: fg_at(0.08),
             quiet_hover_bg: fg_at(0.10),
-            option_ring: fg_at(0.45),
+            option_ring: if themed {
+                ui::with_alpha(opaque_accent, 0.55)
+            } else {
+                fg_at(0.45)
+            },
             success_soft_bg: ui::with_alpha(
                 Hsla {
                     a: 1.0,
@@ -380,7 +688,7 @@ impl ChatTokens {
                 },
                 0.16,
             ),
-            primary_hover: fg_at(strong_mix * 0.90),
+            primary_hover,
             error_icon: ui::with_alpha(
                 Hsla {
                     a: 1.0,
@@ -391,35 +699,64 @@ impl ChatTokens {
             row_hover_bg: fg_at(0.09 * 0.20),
             task_dock_bg: fg_at(0.07 * 0.30),
             sheet_bg: surface(if is_dark { solid(0.03) } else { opaque_bg }, 0.92),
-            selection_bg: mix_srgb(
-                canvas_solid,
-                Hsla {
-                    a: 1.0,
-                    ..src.link_blue
-                },
-                pick(0.30, 0.40),
-            ),
-            link: semantic(src.link_blue),
+            selection_bg: pack_ref.selection_bg.unwrap_or_else(|| {
+                mix_srgb(
+                    canvas_solid,
+                    Hsla {
+                        a: 1.0,
+                        ..if themed { opaque_accent } else { src.link_blue }
+                    },
+                    pick(0.30, 0.40),
+                )
+            }),
+            link: pack_ref.link.unwrap_or_else(|| {
+                if themed {
+                    semantic(opaque_accent)
+                } else {
+                    semantic(src.link_blue)
+                }
+            }),
             chat_warning: semantic(src.warning),
-            unread: semantic(src.link_blue),
+            unread: if themed {
+                semantic(opaque_accent)
+            } else {
+                semantic(src.link_blue)
+            },
             diff_added: semantic(src.success),
             diff_removed: semantic(src.error),
-            search_match_bg: Hsla {
+            search_match_bg: pack_ref.search_match_bg.unwrap_or(Hsla {
                 a: 0.50,
                 ..mt_ui::rgb8(0xf5, 0xc5, 0x18)
-            },
-            search_current_bg: Hsla {
+            }),
+            search_current_bg: pack_ref.search_current_bg.unwrap_or(Hsla {
                 a: 0.60,
                 ..mt_ui::rgb8(0xf0, 0x88, 0x3e)
-            },
-            accent: fg_at(strong_mix),
-            primary_fg: canvas_solid,
-            accent_subtle: fg_at(0.09),
+            }),
+            accent,
+            primary_fg,
+            accent_subtle,
             theme_accent: src.accent,
             success: src.success,
             warning: src.warning,
             error: src.error,
             attention: src.attention,
+            user_style: pack_ref.user_style,
+            themed_accent: themed,
+            user_bubble_text,
+            user_stripe_accent,
+            assistant_surface_bg,
+            assistant_surface_border,
+            composer_focus_border,
+            composer_glow,
+            progress_fill,
+            ring_accent,
+            shadow_strength: surface_style.shadow_strength,
+            bubble_radius: derive_r(pack_ref.bubble_radius, 1.2, 24.0, 12.0),
+            composer_radius: derive_r(pack_ref.composer_radius, 1.35, 24.0, 14.0),
+            code_radius: derive_r(pack_ref.code_radius, 0.8, 18.0, 8.0),
+            card_radius: derive_r(pack_ref.card_radius, 0.85, 18.0, 8.0),
+            control_radius: derive_r(pack_ref.control_radius, 0.6, 12.0, 6.0),
+            popover_radius: derive_r(None, 1.0, 20.0, 10.0),
         }
     }
 }
@@ -681,5 +1018,73 @@ mod tests {
         assert_eq!(full.ui_px, 20.0);
         assert_eq!(full.max_width_px, None);
         assert_eq!(full.scale().spacing_px, 20.0 / 3.5);
+    }
+
+    #[test]
+    fn 主题包_chat_与圆角材质覆盖正确推导且保持对比度() {
+        let pack = ChatThemePack {
+            accent_mode: ChatAccentMode::Themed,
+            user_style: ChatUserStyle::Stripe,
+            surface_opacity: Some(0.88),
+            user_bubble_bg: Some(mt_ui::rgb8(0x1e, 0x2a, 0x42)),
+            user_bubble_border: Some(mt_ui::rgb8(0x75, 0xd9, 0xff)),
+            composer_focus_border: Some(mt_ui::rgb8(0x75, 0xd9, 0xff)),
+            composer_glow: Some(mt_ui::rgb8(0xcb, 0xb0, 0xf7)),
+            bubble_radius: Some(6.0),
+            ..Default::default()
+        };
+        let surface = ThemeSurfaceStyle {
+            surface_radius: Some(5.0),
+            shadow_strength: 1.25,
+            ..Default::default()
+        };
+        let tokens = ChatTokens::from_theme_with_pack(
+            dark_src(),
+            true,
+            true,
+            100,
+            Some(pack),
+            surface,
+        );
+        assert!(tokens.themed_accent);
+        assert_eq!(tokens.user_style, ChatUserStyle::Stripe);
+        // themed 模式下主按钮色切为主题 accent，按钮前景色与主色保持 ≥ 4.5 对比度
+        assert_eq!(tokens.accent.h, dark_src().accent.h);
+        assert!(
+            crate::theme::contrast(tokens.accent, tokens.primary_fg) >= 4.5,
+            "主题色主按钮文字必须清晰可读"
+        );
+        // 带图时套 chat.surfaceOpacity
+        assert!(close(tokens.user_bubble_bg.a, 0.88));
+        assert_eq!(tokens.user_bubble_fade.a, 1.0);
+        assert_eq!(tokens.composer_focus_border, mt_ui::rgb8(0x75, 0xd9, 0xff));
+        assert_eq!(tokens.composer_glow, mt_ui::rgb8(0xcb, 0xb0, 0xf7));
+        // 显式 bubble_radius 优先，未显式声明的按 surface_radius=5px 派生
+        assert_eq!(tokens.bubble_radius, 6.0);
+        assert_eq!(tokens.composer_radius, 7.0);
+        assert_eq!(tokens.code_radius, 4.0);
+        assert_eq!(tokens.control_radius, 3.0);
+        assert!(close(tokens.shadow_strength, 1.25));
+
+        // 浅色主题配极亮 accent 时 primary_fg 应自动切换成深色前景而不是白底
+        let bright_yellow_light = ThemeSources {
+            accent: mt_ui::rgb8(0xff, 0xe0, 0x40),
+            ..light_src()
+        };
+        let light_tokens = ChatTokens::from_theme_with_pack(
+            bright_yellow_light,
+            false,
+            false,
+            100,
+            Some(ChatThemePack {
+                accent_mode: ChatAccentMode::Themed,
+                ..Default::default()
+            }),
+            ThemeSurfaceStyle::default(),
+        );
+        assert!(
+            crate::theme::contrast(light_tokens.accent, light_tokens.primary_fg) >= 4.5,
+            "浅色背景 + 亮黄强调色必须选深色字保证可读性"
+        );
     }
 }

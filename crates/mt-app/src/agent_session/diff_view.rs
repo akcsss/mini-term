@@ -508,7 +508,7 @@ pub(super) fn render_turn_diff_summary_card(
         .id(SharedString::from(format!("turn-diff-card-wrap-{seq}")))
         .group(group_name)
         .w_full()
-        .rounded(px(8.0))
+        .rounded(px(tokens.card_radius))
         .border_1()
         .border_color(tokens.code_border)
         .p(px(8.0))

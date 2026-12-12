@@ -28,14 +28,16 @@ impl Workspace {
         let frost_keep =
             frost_target || dialog_host::is_mounted(window, cx) || overlay_motion::lingering(cx);
         if frost_target {
-            if self.frost.is_none()
+            let blur_radius = ui::frost_blur_radius();
+            if blur_radius > 0
+                && self.frost.is_none()
                 && self.frost_task.is_none()
                 && let Some(raw) = frost::capture_raw(window)
             {
                 self.frost_task = Some(cx.spawn(async move |this, cx| {
                     let img = cx
                         .background_executor()
-                        .spawn(async move { frost::finish(raw) })
+                        .spawn(async move { frost::finish(raw, blur_radius) })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         this.frost_task = None;
@@ -761,11 +763,9 @@ impl Workspace {
                     .absolute()
                     .inset_0()
                     .when(open, |el| el.occlude())
-                    .bg(gpui::hsla(
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.5 * frame.progress.clamp(0.0, 1.0),
+                    .bg(ui::with_alpha(
+                        ui::overlay_scrim(),
+                        frame.progress.clamp(0.0, 1.0),
                     ))
                     // 自绘模态不进 overlay 栈:开着时 HTML 预览的 WebView 不收鼠标。退场那几帧
                     // 遮罩已经不拦点击,WebView 跟着恢复(与 Dialog 族同口径,画面本来就压在

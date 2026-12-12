@@ -162,9 +162,8 @@ pub(super) const TAB_SECONDARY_FONT: f32 = 11.0;
 pub(super) const TAB_UNSEEN_DOT: f32 = 6.0;
 /// 折叠标题条上绿点离 tab 右缘的距离:落在 tab 自己的右内衬里,不占文字的位置。
 pub(super) const COLLAPSED_UNSEEN_INSET: f32 = 2.0;
-/// 焦点组激活胶囊底部那条 accent 底线的粗细与左右内缩(内缩 = 胶囊圆角,线头不压在圆角上)。
+/// 焦点组激活胶囊底部那条 accent 底线的粗细。
 pub(super) const FOCUS_UNDERLINE_H: f32 = 2.0;
-pub(super) const FOCUS_UNDERLINE_INSET: f32 = TAB_CHIP_ROUND;
 
 /// 一组页签条该按哪一档画激活胶囊(见 [`LeafFocusFrame`])。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,11 +232,12 @@ impl LeafFocusFrame {
 /// chip 上那段「这一层不画 accent 顶线」);也不是整圈描边 —— 那是早先删掉的方案
 /// (`d3b6aa30`:真机上整圈橙线喧宾夺主)。
 fn focus_underline() -> gpui::Div {
+    let inset = ui::radius_md().min(px(TAB_CHIP_ROUND + 2.0));
     div()
         .absolute()
         .bottom(px(0.0))
-        .left(px(FOCUS_UNDERLINE_INSET))
-        .right(px(FOCUS_UNDERLINE_INSET))
+        .left(inset)
+        .right(inset)
         .h(px(FOCUS_UNDERLINE_H))
         .rounded_full()
         .bg(ui::accent())
@@ -566,9 +566,9 @@ impl TerminalArea {
                 .px(px(8.0))
                 .min_w(px(TAB_CHIP_MIN_W))
                 .max_w(px(TAB_CHIP_MAX_W))
-                .rounded(px(TAB_CHIP_ROUND))
+                .rounded(ui::radius_md())
                 .cursor_pointer()
-                .wave_rounded(px(TAB_CHIP_ROUND))
+                .wave_rounded(ui::radius_md())
                 // 描边**三态都占位**,只换颜色:只给激活态加 border 会让未激活
                 // 的 chip 内容区少 2px,切 tab 时整条 tab 栏横跳一下
                 .border_1()
@@ -874,14 +874,14 @@ impl TerminalArea {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(TAB_CHIP_ROUND))
+            .rounded(ui::radius_md())
             .cursor_pointer()
             .text_color(ui::text_muted())
             .hover(|el| {
                 el.bg(ui::with_alpha(ui::text_muted(), 0.12))
                     .text_color(ui::accent())
             })
-            .wave_rounded(px(TAB_CHIP_ROUND))
+            .wave_rounded(ui::radius_md())
             // 左键单击直接弹「终端 / AI 会话 (GUI) / AI 启动器」胶囊分组菜单；
             // 仅剩唯一选项时（如远程项目单 shell）直开，不多点一下。
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

@@ -182,16 +182,18 @@ impl PopoverFrame {
     }
 }
 
-/// 浮层卡片的框体：与改造前卡片自己画的 `rounded + bg(popover_bg) + border(border_card) +
-/// shadow_md` 同值。
+/// 浮层卡片的框体：按主题包圆角缩放（以默认 10px 为基准）与阴影强度缩放。
 fn card_chrome(radius: f32, tokens: ChatTokens) -> gpui::Style {
-    chrome_style(|el| {
-        el.rounded(px(radius))
+    let scaled_radius = (radius * (tokens.popover_radius / 10.0)).round().clamp(0.0, 22.0);
+    let mut style = chrome_style(|el| {
+        el.rounded(px(scaled_radius))
             .border_1()
             .border_color(tokens.border_card)
             .bg(tokens.popover_bg)
             .shadow_md()
-    })
+    });
+    style.box_shadow = crate::ui::scale_shadows(style.box_shadow, tokens.shadow_strength);
+    style
 }
 
 /// 挂在 `AgentSessionView` 上的开合状态（render 只拿 `&self`，所以走 `Cell`）。
