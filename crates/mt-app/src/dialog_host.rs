@@ -1453,6 +1453,8 @@ mod tests {
         for path in ["cancel", "confirm", "programmatic"] {
             log.set((0, false));
             open_logged("k", cx);
+            // 等一帧让进场进度前进,避免微秒级即关使折算退场时长短于下一行断言的调度耗时
+            std::thread::sleep(Duration::from_millis(16));
             match path {
                 "cancel" => cx.dispatch_action(Cancel),
                 "confirm" => cx.dispatch_action(Confirm { secondary: false }),
