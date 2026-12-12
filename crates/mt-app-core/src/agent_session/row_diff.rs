@@ -6,6 +6,104 @@
 
 use std::ops::Range;
 
+/// 将旧投影行与新投影行比对后得出的最小结构补丁（先把首尾 `row_key` 相同的行剥离出 `splice`，
+/// 只对真正增删或换 key 的中间片段做 `splice`，避免把仅改了属性/按钮显隐的同行卷进 `splice`
+/// 而清零其 `offset_in_item` 和已测高度）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowPatch {
+    /// 真正需要结构增删/换键的最小切片 `(old_range, new_count)`。
+    pub splice: Option<(Range<usize>, usize)>,
+    /// 执行完 `splice` 后，按**新行表下标**需要重测高度的区间（`row_key` 未变、内容有变）。
+    pub remeasure: Vec<Range<usize>>,
+}
+
+impl RowPatch {
+    pub fn is_empty(&self) -> bool {
+        self.splice.is_none() && self.remeasure.is_empty()
+    }
+}
+
+/// 计算从 `old` 到 `new` 的最小结构补丁：
+/// 1. 剥离内容完全一致的最长前缀与后缀；
+/// 2. 在剩余变化区间内，再按 `row_key()` 剥离键一致的前缀与后缀，使 `splice` 收敛到真正增删/换键
+///    的最小核心区间，同行内容更新只走 `remeasure` 以保留滚动锚点与 `offset_in_item`。
+pub fn plan_row_patch<T: KeyedRow>(old: &[T], new: &[T]) -> RowPatch {
+    let old_len = old.len();
+    let new_len = new.len();
+
+    let mut eq_prefix = 0usize;
+    let min_len = old_len.min(new_len);
+    while eq_prefix < min_len && old[eq_prefix] == new[eq_prefix] {
+        eq_prefix += 1;
+    }
+    if eq_prefix == old_len && eq_prefix == new_len {
+        return RowPatch::default();
+    }
+
+    let mut eq_suffix = 0usize;
+    let max_eq_suffix = (old_len - eq_prefix).min(new_len - eq_prefix);
+    while eq_suffix < max_eq_suffix && old[old_len - 1 - eq_suffix] == new[new_len - 1 - eq_suffix]
+    {
+        eq_suffix += 1;
+    }
+
+    let old_diff_end = old_len - eq_suffix;
+    let new_diff_end = new_len - eq_suffix;
+
+    // 在差异区间内继续按 row_key 对齐前缀
+    let mut key_prefix = eq_prefix;
+    let max_key_prefix = old_diff_end.min(new_diff_end);
+    while key_prefix < max_key_prefix && old[key_prefix].row_key() == new[key_prefix].row_key() {
+        key_prefix += 1;
+    }
+
+    // 在剩余区间内继续按 row_key 对齐后缀
+    let mut key_suffix = 0usize;
+    let max_key_suffix = (old_diff_end - key_prefix).min(new_diff_end - key_prefix);
+    while key_suffix < max_key_suffix
+        && old[old_diff_end - 1 - key_suffix].row_key()
+            == new[new_diff_end - 1 - key_suffix].row_key()
+    {
+        key_suffix += 1;
+    }
+
+    let splice_old_start = key_prefix;
+    let splice_old_end = old_diff_end - key_suffix;
+    let splice_new_start = key_prefix;
+    let splice_new_end = new_diff_end - key_suffix;
+
+    let splice = if splice_old_start < splice_old_end || splice_new_start < splice_new_end {
+        Some((
+            splice_old_start..splice_old_end,
+            splice_new_end - splice_new_start,
+        ))
+    } else {
+        None
+    };
+
+    let mut remeasure = Vec::new();
+    // 收集 key 未变但内容实际改变的精确区间（按新行表下标）
+    let mut push_changed_runs = |old_base: usize, new_base: usize, len: usize| {
+        let mut i = 0usize;
+        while i < len {
+            if old[old_base + i] != new[new_base + i] {
+                let start = i;
+                i += 1;
+                while i < len && old[old_base + i] != new[new_base + i] {
+                    i += 1;
+                }
+                remeasure.push((new_base + start)..(new_base + i));
+            } else {
+                i += 1;
+            }
+        }
+    };
+    push_changed_runs(eq_prefix, eq_prefix, key_prefix - eq_prefix);
+    push_changed_runs(splice_old_end, splice_new_end, key_suffix);
+
+    RowPatch { splice, remeasure }
+}
+
 /// 将旧投影行与新投影行比对后得出的最小更新操作。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowDiff {
@@ -165,5 +263,44 @@ mod tests {
                 new_count: 0,
             }
         );
+    }
+
+    #[test]
+    fn patch_preserves_same_key_prefix_when_tail_row_removed() {
+        // 典型回合结束：前面第 8 轮回复仅改了按钮显隐（row_key 没变），末尾删掉 1 条 ActivityLine
+        let old = vec![
+            Row("u8", "q8"),
+            Row("a8", "always_visible=true"),
+            Row("u9", "q9"),
+            Row("a9", "streaming"),
+            Row("act9", "working"),
+        ];
+        let new = vec![
+            Row("u8", "q8"),
+            Row("a8", "always_visible=false"),
+            Row("u9", "q9"),
+            Row("a9", "finished"),
+        ];
+        let patch = plan_row_patch(&old, &new);
+        assert_eq!(
+            patch.splice,
+            Some((4..5, 0)),
+            "只应 splice 真正消失的 act9，绝不把 a8 卷进 splice 清零其滚动偏移"
+        );
+        assert_eq!(patch.remeasure, vec![1..2, 3..4]);
+    }
+
+    #[test]
+    fn patch_splits_same_key_suffix_when_middle_row_inserted() {
+        let old = vec![Row("u1", "a"), Row("a1", "v1"), Row("a2", "v1")];
+        let new = vec![
+            Row("u1", "a"),
+            Row("new", "inserted"),
+            Row("a1", "v2"),
+            Row("a2", "v1"),
+        ];
+        let patch = plan_row_patch(&old, &new);
+        assert_eq!(patch.splice, Some((1..1, 1)));
+        assert_eq!(patch.remeasure, vec![2..3]);
     }
 }

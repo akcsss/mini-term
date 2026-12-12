@@ -1119,3 +1119,316 @@ fn 两个gui会话切换时不得闪现顶部内容(cx: &mut gpui::TestAppContex
         "后台新增回复解析落地后 B 应稳在底部：{sb_bg_settled:?}"
     );
 }
+
+#[gpui::test]
+fn 时间线向上滚轮不跳块不撞墙且尾部更新不跳底(cx: &mut gpui::TestAppContext) {
+    init_app(cx);
+    let store = cx.new(|cx| AppStore::git_test_store(mt_config::AppConfig::default(), cx));
+    cx.update(|cx| AppStore::set_global(store.clone(), cx));
+    let mgr = store.read_with(cx, |s, _| s.agent_manager());
+    let id = new_session(&mgr, std::env::temp_dir());
+
+    let rich_answer = |i: usize| {
+        format!(
+            "## 第 {i} 轮验证结果\n\n{}\n\n```powershell\ncd D:\\Git\\mini-term\\.worktrees\\gui-pane-preview\n$env:MT_APP_DATA_DIR=\"$env:LOCALAPPDATA\\mini-term-gpui-dev\"\ncargo run -p mt-app\n```\n\n如果你看实机效果后想微调字号、留白、元素配色，告诉我即可。\n",
+            "这是一段真实长度的中文回复正文，用来模拟代码分析、方案对比与修改说明，确保单条回复超过四千字节。\n\n"
+                .repeat(40)
+        )
+    };
+    for i in 1..=8 {
+        finished_turn(
+            &mgr,
+            &id,
+            &format!("第 {i} 轮问题：还有个新问题，在当前会话中处理"),
+            &rich_answer(i),
+        );
+    }
+
+    let draw = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        vcx.run_until_parked();
+    };
+
+    // 1. 逐格向上滚轮：每格精准移动 60px（3 行 × 20px），不跳块、不丢距离、不误重接跟随
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        AgentSessionView::new(id.clone(), store.clone(), mgr.clone(), window, cx)
+    });
+    vcx.simulate_resize(gpui::size(px(1000.0), px(720.0)));
+    for _ in 0..4 {
+        draw(vcx);
+    }
+    let vp_center = view.read_with(&*vcx, |v, cx| {
+        v.scroller_state
+            .read(cx)
+            .list_state()
+            .viewport_bounds()
+            .center()
+    });
+    for step in 1..=22 {
+        let (before_ix, before_top) = view.read_with(&*vcx, |v, cx| {
+            let l = v.scroller_state.read(cx).list_state();
+            let ix = l.logical_scroll_top().item_ix;
+            (ix, l.bounds_for_item(ix).map(|r| f32::from(r.top())))
+        });
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: vp_center,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 3.0)),
+            ..Default::default()
+        });
+        draw(vcx);
+        let (follow, after_top) = view.read_with(&*vcx, |v, cx| {
+            let l = v.scroller_state.read(cx).list_state();
+            (
+                l.is_following_tail(),
+                l.bounds_for_item(before_ix).map(|r| f32::from(r.top())),
+            )
+        });
+        assert!(!follow, "向上滚轮第 {step} 步不得重接跟随");
+        if let (Some(a), Some(b)) = (before_top, after_top) {
+            assert!(
+                ((b - a) - 60.0).abs() <= 1.5,
+                "向上滚轮第 {step} 步实际位移 {:.1}px，应为 60px（不得跳块或卡顿）",
+                b - a
+            );
+        }
+    }
+
+    // 2. 单帧超大滚轮（500px / 600px）：无论顶部是否测过、中部是否未测，都绝不跳过中间大块或撞空气墙
+    for top_premeasured in [false, true] {
+        let (v, vc) = cx.add_window_view(|window, cx| {
+            AgentSessionView::new(id.clone(), store.clone(), mgr.clone(), window, cx)
+        });
+        vc.simulate_resize(gpui::size(px(1000.0), px(720.0)));
+        for _ in 0..4 {
+            draw(vc);
+        }
+        if top_premeasured {
+            vc.update(|_, cx| {
+                v.update(cx, |v, cx| {
+                    v.scroller_state.update(cx, |sc, cx| sc.scroll_to_top(cx));
+                });
+            });
+            for _ in 0..2 {
+                draw(vc);
+            }
+            vc.update(|_, cx| {
+                v.update(cx, |v, cx| {
+                    v.scroller_state.update(cx, |sc, cx| sc.scroll_to_end(cx));
+                });
+            });
+            for _ in 0..3 {
+                draw(vc);
+            }
+        }
+        vc.update(|_, cx| {
+            v.update(cx, |v, cx| {
+                v.scroller_state.update(cx, |sc, cx| {
+                    sc.scroll_to_offset(
+                        gpui::ListOffset {
+                            item_ix: 23,
+                            offset_in_item: px(450.0),
+                        },
+                        cx,
+                    );
+                });
+            });
+        });
+        draw(vc);
+        let vp = v.read_with(&*vc, |v, cx| {
+            v.scroller_state
+                .read(cx)
+                .list_state()
+                .viewport_bounds()
+                .center()
+        });
+        vc.simulate_event(gpui::ScrollEvent {
+            position: vp,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(600.0))),
+            ..Default::default()
+        });
+        for _ in 0..3 {
+            draw(vc);
+        }
+        let after = v.read_with(&*vc, |v, cx| {
+            v.scroller_state.read(cx).logical_scroll_top()
+        });
+        assert!(
+            (19..=22).contains(&after.item_ix),
+            "top_premeasured={top_premeasured}: 从 (23, 450px) 向上滚 600px 应落在相邻的 item 20 附近，绝不跳到顶部或卡死在 23：{after:?}"
+        );
+    }
+
+    // 3. 拖动滚动条：首帧即估算全量总高、拖到 0% 直达 item 0、拖到 50% 落入中部历史、拖到 100% 恢复跟随
+    {
+        use gpui_base::ScrollbarHandle as _;
+
+        let (v, vc) = cx.add_window_view(|window, cx| {
+            AgentSessionView::new(id.clone(), store.clone(), mgr.clone(), window, cx)
+        });
+        vc.simulate_resize(gpui::size(px(1000.0), px(720.0)));
+        for _ in 0..4 {
+            draw(vc);
+        }
+        let handle = v.read_with(&*vc, |v, cx| v.scroller_state.read(cx).scrollbar_handle());
+        let content_h = f32::from(handle.content_size().height);
+        assert!(
+            content_h > 3000.0,
+            "首帧滚动条总高应包含未测历史行估算，不应只按可见行虚短：{content_h}"
+        );
+
+        // 拖到 0% -> item 0
+        vc.update(|_, cx| {
+            handle.start_drag();
+            handle.set_offset(gpui::point(px(0.0), px(0.0)));
+            handle.end_drag();
+            v.update(cx, |_, cx| cx.notify());
+        });
+        draw(vc);
+        let (top, follow) = v.read_with(&*vc, |v, cx| {
+            let sc = v.scroller_state.read(cx);
+            (sc.logical_scroll_top(), sc.is_following_tail())
+        });
+        assert_eq!(top.item_ix, 0, "拖滚动条到 0% 应真正到达第一项：{top:?}");
+        assert!(!follow, "拖到顶部应脱离贴底跟随");
+
+        // 拖到 50% -> 落入中部历史行
+        let cur_max = f32::from(handle.content_size().height - handle.viewport_bounds().size.height);
+        vc.update(|_, cx| {
+            handle.start_drag();
+            handle.set_offset(gpui::point(px(0.0), px(-(cur_max * 0.5))));
+            handle.end_drag();
+            v.update(cx, |_, cx| cx.notify());
+        });
+        draw(vc);
+        let mid = v.read_with(&*vc, |v, cx| {
+            v.scroller_state.read(cx).logical_scroll_top()
+        });
+        assert!(
+            (4..=20).contains(&mid.item_ix),
+            "拖滚动条到 50% 应落入中部历史行：{mid:?}"
+        );
+
+        // 拖到 100% -> 恢复贴底跟随
+        let cur_max = f32::from(handle.content_size().height - handle.viewport_bounds().size.height);
+        vc.update(|_, cx| {
+            handle.start_drag();
+            handle.set_offset(gpui::point(px(0.0), px(-cur_max)));
+            handle.end_drag();
+            v.update(cx, |_, cx| cx.notify());
+        });
+        draw(vc);
+        assert!(
+            v.read_with(&*vc, |v, cx| v.scroller_state.read(cx).is_following_tail()),
+            "拖滚动条到 100% 应恢复贴底跟随"
+        );
+    }
+
+    // 4. 滚离底部阅读期间，尾部来新流式回合、回合完成（ActivityLine 消失 + 上轮按钮显隐变化），
+    //    既不得跳回页面底部，也不得把当前正在看的长回复 offset_in_item 清零弹飞到顶部
+    mgr.apply_driver_events_batch(
+        &id,
+        vec![
+            DriverEvent::TurnStarted {
+                turn_id: "t-stream".into(),
+                user_submission: Some(ComposerSubmission {
+                    text: "新问题".into(),
+                    ..ComposerSubmission::default()
+                }),
+                now_ms: 3000,
+            },
+            DriverEvent::TextDelta {
+                item_id: "a-stream".into(),
+                delta: "流式回复开始...".into(),
+            },
+        ],
+    );
+    let (v3, vc3) = cx.add_window_view(|window, cx| {
+        AgentSessionView::new(id.clone(), store.clone(), mgr.clone(), window, cx)
+    });
+    vc3.simulate_resize(gpui::size(px(1000.0), px(720.0)));
+    for _ in 0..4 {
+        draw(vc3);
+    }
+    let vp3 = v3.read_with(&*vc3, |v, cx| {
+        v.scroller_state
+            .read(cx)
+            .list_state()
+            .viewport_bounds()
+            .center()
+    });
+    for _ in 0..5 {
+        vc3.simulate_event(gpui::ScrollEvent {
+            position: vp3,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 3.0)),
+            ..Default::default()
+        });
+        draw(vc3);
+    }
+    let before_finish = v3.read_with(&*vc3, |v, cx| {
+        let sc = v.scroller_state.read(cx);
+        (sc.logical_scroll_top(), sc.is_following_tail())
+    });
+    assert!(!before_finish.1);
+    assert_eq!(before_finish.0.item_ix, 23);
+    assert!(f32::from(before_finish.0.offset_in_item) > 500.0);
+
+    mgr.apply_driver_events_batch(
+        &id,
+        vec![
+            DriverEvent::TextDelta {
+                item_id: "a-stream".into(),
+                delta: format!("\n\n{}", "补充内容。".repeat(200)),
+            },
+            DriverEvent::TurnCompleted {
+                outcome: TurnOutcome::Completed,
+                error: None,
+                cost_usd: None,
+                now_ms: 4000,
+            },
+        ],
+    );
+    vc3.update(|_, cx| {
+        v3.update(cx, |v, cx| v.sync_rows_from_manager(cx));
+    });
+    draw(vc3);
+    draw(vc3);
+    let after_finish = v3.read_with(&*vc3, |v, cx| {
+        let sc = v.scroller_state.read(cx);
+        (sc.logical_scroll_top(), sc.is_following_tail())
+    });
+    assert!(
+        !after_finish.1,
+        "尾部回合完成不得把非贴底读者拉回页面底部：{after_finish:?}"
+    );
+    assert_eq!(
+        after_finish.0.item_ix, before_finish.0.item_ix,
+        "尾部回合完成不得改变当前阅读行：{before_finish:?} -> {after_finish:?}"
+    );
+    assert!(
+        (f32::from(after_finish.0.offset_in_item) - f32::from(before_finish.0.offset_in_item))
+            .abs()
+            <= 2.0,
+        "尾部回合完成不得清零当前长回复的 offset_in_item：{before_finish:?} -> {after_finish:?}"
+    );
+
+    // 5. 向下滚轮真正滚回最后一行底边时，正常恢复 FollowMode::Tail 且收起「回到最新」按钮
+    for _ in 0..30 {
+        vc3.simulate_event(gpui::ScrollEvent {
+            position: vp3,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -3.0)),
+            ..Default::default()
+        });
+        draw(vc3);
+        if v3.read_with(&*vc3, |v, cx| v.scroller_state.read(cx).is_following_tail()) {
+            break;
+        }
+    }
+    let (rearmed, shows_jump) = v3.read_with(&*vc3, |v, cx| {
+        let sc = v.scroller_state.read(cx);
+        (sc.is_following_tail(), sc.shows_jump_button())
+    });
+    assert!(rearmed, "主动向下滚到底应正常重新接回贴底跟随");
+    assert!(!shows_jump, "回到最底后「回到最新」按钮应收起");
+}

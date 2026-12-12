@@ -222,10 +222,21 @@ pub fn estimate_pending_markdown_height(
     let width_px = content_width_px.max(200.0);
     let ems_per_line = (width_px / font_px).max(12.0);
     let mut visual_lines = 0.0_f32;
+    let mut in_code_fence = false;
     for raw_line in source.split('\n') {
         let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_code_fence = !in_code_fence;
+            if in_code_fence {
+                // 代码块顶部操作条留白（34px）+ 边框与上下内边距补偿
+                visual_lines += 2.5;
+            } else {
+                visual_lines += 0.5;
+            }
+            continue;
+        }
         if trimmed.is_empty() {
-            visual_lines += 0.5;
+            visual_lines += if in_code_fence { 1.0 } else { 0.5 };
             continue;
         }
         let mut line_ems = 0.0_f32;
@@ -234,7 +245,7 @@ pub fn estimate_pending_markdown_height(
         }
         visual_lines += (line_ems / ems_per_line).ceil().max(1.0);
     }
-    (visual_lines * line_h * 0.9).clamp(line_h * 4.0, 4000.0)
+    (visual_lines * line_h * 0.9).clamp(line_h * 4.0, 12000.0)
 }
 
 /// 时间线最小高度 `clamp(20 单位, 40%, 65 单位)`（`NativeChatDockTranscript`）：
@@ -1045,11 +1056,11 @@ mod tests {
         let long_en = "word ".repeat(1000);
         let h_en = estimate_pending_markdown_height(&long_en, 760.0, 13.0, 20.0);
         assert!(h_en >= 600.0, "长英文回复估算高度不应坍缩，实得 {h_en}");
-        // 超大文本应封顶在 4000px，避免把滚动范围估爆
-        let huge = "很长的一行内容\n".repeat(2000);
+        // 超大文本应封顶在 12000px，避免把滚动范围估爆
+        let huge = "很长的一行内容\n".repeat(4000);
         assert_eq!(
             estimate_pending_markdown_height(&huge, 760.0, 13.0, 20.0),
-            4000.0
+            12000.0
         );
     }
 }

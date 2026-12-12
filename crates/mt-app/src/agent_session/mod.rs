@@ -50,13 +50,13 @@ use mt_app_core::agent_session::{
     FollowUpBehavior, ForkCommandTarget, HiddenCharKind, HostSlashCommand, InlinePillKind,
     IntakeCandidate, KeyedRow, LARGE_PASTE_THRESHOLD_BYTES, MAX_ATTACHMENTS_PER_INTAKE,
     MessageAttachment, ModelArgMatch, ModelPickerRow, NewRowsAnchor, NewRowsLeftAt, NoticeAction,
-    PendingInteraction, PermissionMode, PlanStep, QueuedEditOutcome, ReplyQuote, RowDiff,
+    PendingInteraction, PermissionMode, PlanStep, QueuedEditOutcome, ReplyQuote,
     STEER_CHORD_HOLD_MS, SkillSourceKind, SlashMenuItem, SteerPreview, TimelineItem, ToolbarFit,
     TurnStatus, append_draft_text, composer_placeholder, count_missing_images,
-    decode_pill_token_id, detect_composer_trigger, diff_keyed_rows, encode_pill_token_id,
+    decode_pill_token_id, detect_composer_trigger, encode_pill_token_id,
     extend_replacement_range_for_trailing_space, extract_candidate_file_paths, fork_command_target,
     model_picker_rows, new_rows_anchor, new_rows_left_at, normalize_patch_for_diff_viewer,
-    parse_host_slash_command, plan_attachment_intake, quote_block_for_composer,
+    parse_host_slash_command, plan_attachment_intake, plan_row_patch, quote_block_for_composer,
     rank_file_completions, rank_slash_menu_items, replace_text_range, reply_excerpt,
     resolve_composer_enter_action, resolve_effort_argument, resolve_model_argument,
     resolve_skill_source_kind, running_send_behavior, search_skill_items,
@@ -1473,32 +1473,30 @@ impl AgentSessionView {
     }
 
     fn apply_projected_rows(&mut self, next: Vec<TimelineRow>, cx: &mut Context<Self>) -> bool {
-        let diff = diff_keyed_rows(&self.cached_rows, &next);
+        let patch = plan_row_patch(&self.cached_rows, &next);
+        if patch.is_empty() {
+            return false;
+        }
         let old_len = self.cached_rows.len();
         let new_len = next.len();
-        match diff {
-            RowDiff::Unchanged => false,
-            RowDiff::Remeasure(range) => {
-                self.set_cached_rows(next);
-                self.scroller_state.update(cx, |scroller, cx| {
-                    scroller.remeasure_items(range, cx);
-                });
-                true
+        self.set_cached_rows(next);
+        self.scroller_state.update(cx, |scroller, cx| {
+            let first_fill = old_len == 0 && new_len > 0;
+            if first_fill {
+                scroller.reset(new_len, cx);
+                return;
             }
-            RowDiff::Splice {
-                old_range,
-                new_count,
-            } => {
-                self.set_cached_rows(next);
-                self.scroller_state.update(cx, |scroller, cx| {
-                    let first_fill = old_len == 0 && new_len > 0;
-                    if first_fill || !scroller.splice(old_range, new_count, cx) {
-                        scroller.reset(new_len, cx);
-                    }
-                });
-                true
+            if let Some((old_range, new_count)) = patch.splice
+                && !scroller.splice(old_range, new_count, cx)
+            {
+                scroller.reset(new_len, cx);
+                return;
             }
-        }
+            for range in patch.remeasure {
+                scroller.remeasure_items(range, cx);
+            }
+        });
+        true
     }
 
     /// 维护两个轻量计时器：
@@ -5913,20 +5911,30 @@ impl Render for AgentSessionView {
             })
             .size_full()
             .min_h(px(0.0));
+            let scroller_entity = self.scroller_state.clone();
             let scroller_weak = self.scroller_state.downgrade();
+            let scrollbar_handle = self.scroller_state.read(cx).scrollbar_handle();
+            let safe_list = scroller::safe_list_wheel(scroller_entity, list, cx);
             let viewport = div()
                 .id((root_eid.clone(), "viewport"))
                 .size_full()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
                 .child(
-                    // 回弹手势绕过列表自己的滚动处理器，滚完转告状态（同 `MessageScroller`）
-                    gpui_base::ScrollBounce::new((root_eid.clone(), "bounce"), &list_state, list)
-                        .on_scroll(move |_, cx| {
-                            let _ = scroller_weak.update(cx, |sc, cx| sc.note_external_scroll(cx));
-                        }),
+                    // 滚轮交由内层 `safe_list_wheel` 按安全步长走 `ChatScrollerState::wheel_scroll`，
+                    // 避免 `ScrollBounce` 在非回弹平台劫持滚轮走 `set_offset_from_scrollbar` 误触吸底；
+                    // macOS 触控板边界残余仍由 `ScrollBounce` 做弹性回弹。
+                    gpui_base::ScrollBounce::new(
+                        (root_eid.clone(), "bounce"),
+                        &scrollbar_handle,
+                        safe_list,
+                    )
+                    .scroll_wheel(false)
+                    .on_scroll(move |_, cx| {
+                        let _ = scroller_weak.update(cx, |sc, cx| sc.note_external_scroll(cx));
+                    }),
                 )
-                .vertical_scrollbar(&list_state);
+                .vertical_scrollbar(&scrollbar_handle);
 
             // 「回到最新」：32px 玻璃圆钮，距底 3 单位，显隐 150ms 淡入 + 4px 位移；按下不抢焦点
             let jump_visibility = gpui_base::motion::transition(
