@@ -31,7 +31,9 @@ use gpui::{
 use mt_ui::icons::vector::{Geom, Ink, Shape, VectorIcon};
 use mt_ui::icons::{StatusDot, StatusKind};
 use mt_ui::rgb8;
-use mt_ui::theme_bridge::{AppliedThemePack, ThemeSlot};
+use mt_ui::theme_bridge::{
+    AppliedThemePack, ChatThemePack, ThemeSlot, ThemeSurfaceStyle,
+};
 use mt_ui::wave::WaveExt as _;
 
 use crate::tree::StatusLight;
@@ -88,6 +90,9 @@ pub struct Palette {
     pub diff_del_bg: Hsla,
     pub diff_add_text: Hsla,
     pub diff_del_text: Hsla,
+    /// 并排 diff 修改行的底色与基准色（缺省按 `color_info` 派生，可被主题包 `diff.mod*` 覆盖）。
+    pub diff_mod_bg: Hsla,
+    pub diff_mod_text: Hsla,
 }
 
 /// 乘性改 alpha(与前端 `withAlpha` / `scaleAlpha` 同语义)。
@@ -152,6 +157,11 @@ impl Palette {
             },
             diff_add_text: rgb8(0x6b, 0xb8, 0x7a),
             diff_del_text: rgb8(0xd4, 0x60, 0x5a),
+            diff_mod_bg: Hsla {
+                a: 0.16,
+                ..rgb8(0x6a, 0x9f, 0xd4)
+            },
+            diff_mod_text: rgb8(0x6a, 0x9f, 0xd4),
         }
     }
 
@@ -208,6 +218,11 @@ impl Palette {
             },
             diff_add_text: rgb8(0x2d, 0x8a, 0x46),
             diff_del_text: rgb8(0xc0, 0x39, 0x2b),
+            diff_mod_bg: Hsla {
+                a: 0.16,
+                ..rgb8(0x28, 0x60, 0xa0)
+            },
+            diff_mod_text: rgb8(0x28, 0x60, 0xa0),
         }
     }
 
@@ -239,47 +254,61 @@ impl Palette {
         let line = applied.color(ThemeSlot::Line);
         let so = applied.surface_opacity;
 
-        // diff 四色要按 success / error 派生,先把这两格算出来(struct 字面量里
-        // 引用不到自己的其它字段)
+        let extra = applied.extra_colors;
+        let diff = applied.diff;
+        let doc_opacity = applied.surface_style.document_opacity;
+
+        // 语义色：主题包显式声明优先，缺省回落对应明暗基线
         let success = match applied.colors.highlight {
             Some(_) => applied.color(ThemeSlot::Highlight),
             None => base.color_success,
         };
-        let error = base.color_error;
+        let error = extra.error.unwrap_or(base.color_error);
+        let info = match applied.colors.secondary {
+            Some(_) => applied.color(ThemeSlot::Secondary),
+            None => base.color_info,
+        };
+        let diff_add_text = diff.add_text.unwrap_or(success);
+        let diff_del_text = diff.del_text.unwrap_or(error);
+        let diff_mod_text = diff.mod_text.unwrap_or(info);
 
         Self {
             bg_base: background,
-            // 面板半透明才透得出背景图;无背景图时 surface_opacity = 1.0
-            bg_document: alpha(background, so),
+            // 面板半透明才透得出背景图;无背景图时 document_opacity / surface_opacity = 1.0
+            bg_document: alpha(background, doc_opacity),
             bg_surface: alpha(panel, so),
             bg_elevated: alpha(panel_alt, so),
             // 浮层始终不透明:弹窗叠在任意内容上,半透明是拿可读性换观感
             bg_overlay: panel_alt,
             bg_terminal: applied.terminal.background,
             text_primary: text,
-            text_secondary: alpha(text, 0.75),
+            text_secondary: extra.text_secondary.unwrap_or_else(|| alpha(text, 0.75)),
             text_muted: muted,
             accent,
-            accent_subtle: alpha(accent, 0.18),
+            accent_subtle: extra.accent_subtle.unwrap_or_else(|| alpha(accent, 0.18)),
             // `--accent-muted: withAlpha(c.accent, 0.33)`(themePackManager.ts:243)
-            accent_muted: alpha(accent, 0.33),
-            border_subtle: alpha(line, 0.6),
+            accent_muted: extra.accent_muted.unwrap_or_else(|| alpha(accent, 0.33)),
+            border_subtle: extra.border_subtle.unwrap_or_else(|| alpha(line, 0.6)),
             border_default: line,
             // `--border-strong: scaleAlpha(c.line, 1.4)`（buildTokenMap 那一行）
-            border_strong: alpha(line, 1.4),
+            border_strong: extra.border_strong.unwrap_or_else(|| alpha(line, 1.4)),
             // `color(Highlight/Secondary)` 在包里没声明时会回落 accent(那是
             // themePackManager 写 CSS 变量的口径),而壳这两格的语义是「成功/信息」,
             // 回落 accent 会让完成态变成强调色 —— 所以先看 Option 在不在
             color_success: success,
-            // 主题包没有 diff 槽位 —— 见 [`Palette::diff_add_bg`] 的取舍说明
-            diff_add_bg: alpha(success, 0.12),
-            diff_del_bg: alpha(error, 0.12),
-            diff_add_text: success,
-            diff_del_text: error,
-            color_info: match applied.colors.secondary {
-                Some(_) => applied.color(ThemeSlot::Secondary),
-                None => base.color_info,
-            },
+            color_error: error,
+            color_ai_working: extra.ai_working.unwrap_or(base.color_ai_working),
+            color_attention: extra.attention.unwrap_or(base.color_attention),
+            color_folder: extra.folder.unwrap_or(base.color_folder),
+            color_file: extra.file.unwrap_or(base.color_file),
+            color_ai: extra.ai.unwrap_or(base.color_ai),
+            diff_add_bg: diff.add_bg.unwrap_or_else(|| alpha(diff_add_text, 0.12)),
+            diff_del_bg: diff.del_bg.unwrap_or_else(|| alpha(diff_del_text, 0.12)),
+            diff_add_text,
+            diff_del_text,
+            diff_mod_bg: diff.mod_bg.unwrap_or_else(|| alpha(diff_mod_text, 0.16)),
+            diff_mod_text,
+            color_info: info,
             // 同上:`color(AccentAlt)` 未声明时回落 accent(那是写 CSS 变量的口径),
             // 而这一格的语义是「警告/高亮」,回落 accent 会让搜索命中的底色与强调色
             // 撞成一片 —— 所以先看 Option 在不在
@@ -287,7 +316,6 @@ impl Palette {
                 Some(_) => applied.color(ThemeSlot::AccentAlt),
                 None => base.color_warning,
             },
-            ..base
         }
     }
 }
@@ -305,6 +333,87 @@ pub fn set_palette(palette: Palette) {
         is_light: palette.bg_base.l > 0.55,
     });
     CURRENT.with(|p| *p.borrow_mut() = palette);
+}
+
+/// 主题包除调色板外的附加视觉样式快照（圆角 / 阴影 / 毛玻璃 / 遮罩 / GUI 会话定制）。
+/// 内置外观时 `from_pack == false`，所有数值取默认基线。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ThemeExtras {
+    pub surface: ThemeSurfaceStyle,
+    pub chat: ChatThemePack,
+    pub from_pack: bool,
+}
+
+thread_local! {
+    static THEME_EXTRAS: RefCell<ThemeExtras> = RefCell::new(ThemeExtras::default());
+}
+
+/// 切换主题附加视觉参数。**唯一替换点**（由 `AppStore::apply_theme_from_config` 调用）。
+pub fn set_theme_extras(extras: ThemeExtras) {
+    THEME_EXTRAS.with(|e| *e.borrow_mut() = extras);
+}
+
+/// 当前主题附加视觉参数快照。
+pub fn theme_extras() -> ThemeExtras {
+    THEME_EXTRAS.with(|e| *e.borrow())
+}
+
+/// 当前表面圆角缩放倍率（基准 `surfaceRadius = 10px` 对应 `1.0`）。
+pub fn radius_scale() -> f32 {
+    THEME_EXTRAS.with(|e| {
+        e.borrow()
+            .surface
+            .surface_radius
+            .map_or(1.0, |r| (r / 10.0).clamp(0.0, 2.0))
+    })
+}
+
+/// 小圆角（默认 `4px`：按钮、小徽章、紧凑条目）。
+pub fn radius_sm() -> Pixels {
+    px((4.0 * radius_scale()).round().clamp(0.0, 10.0))
+}
+
+/// 中圆角（默认 `6px`：设置卡片、页签胶囊、浮层条目）。
+pub fn radius_md() -> Pixels {
+    px((6.0 * radius_scale()).round().clamp(0.0, 14.0))
+}
+
+/// 当前阴影强度倍率（0.0 = 扁平，1.0 = 默认）。
+pub fn shadow_strength() -> f32 {
+    THEME_EXTRAS.with(|e| e.borrow().surface.shadow_strength)
+}
+
+/// 当前弹窗遮罩压暗色（默认 `black 50%`）。
+pub fn overlay_scrim() -> Hsla {
+    THEME_EXTRAS.with(|e| {
+        e.borrow()
+            .surface
+            .overlay_scrim
+            .unwrap_or_else(|| gpui::hsla(0.0, 0.0, 0.0, 0.5))
+    })
+}
+
+/// 弹窗毛玻璃快照的盒模糊半径（1/4 降采样坐标系下，0 = 关闭毛玻璃，默认 3 等效 ~12px）。
+pub fn frost_blur_radius() -> usize {
+    THEME_EXTRAS.with(|e| match e.borrow().surface.surface_blur {
+        None => 3,
+        Some(v) if v <= 0.5 => 0,
+        Some(v) => ((v / 4.0).round() as usize).clamp(1, 6),
+    })
+}
+
+/// 按阴影强度缩放一组 `BoxShadow`；强度近零时返回空集合实现扁平风格。
+pub fn scale_shadows(mut shadows: Vec<gpui::BoxShadow>, strength: f32) -> Vec<gpui::BoxShadow> {
+    if strength <= 0.01 {
+        return Vec::new();
+    }
+    if (strength - 1.0).abs() < 0.01 {
+        return shadows;
+    }
+    for s in &mut shadows {
+        s.color.a = (s.color.a * strength).clamp(0.0, 1.0);
+    }
+    shadows
 }
 
 // ─── 界面字号 / 字族 ──────────────────────────────────────────
@@ -584,17 +693,17 @@ pub fn diff_del_word_bg() -> Hsla {
 
 /// 修改(两侧都有行):行底色与带子。
 pub fn diff_mod_bg() -> Hsla {
-    alpha(token(|p| p.color_info), 0.16)
+    token(|p| p.diff_mod_bg)
 }
 
 /// 修改:改了的词。
 pub fn diff_mod_word_bg() -> Hsla {
-    alpha(token(|p| p.color_info), 0.32)
+    alpha(token(|p| p.diff_mod_text), 0.32)
 }
 
 /// 修改:带子的边。
 pub fn diff_mod_edge() -> Hsla {
-    alpha(token(|p| p.color_info), 0.55)
+    alpha(token(|p| p.diff_mod_text), 0.55)
 }
 
 /// 新增(只有右侧有行):带子的边与插入线(底色与词沿用 `diff_add_bg` / `diff_add_word_bg`)。
@@ -628,6 +737,7 @@ pub fn diff_gray_edge() -> Hsla {
 
 /// 次要按钮(边框 + 淡色文字,hover 转 accent,带点击水波纹与移入选中波动)。
 pub fn ghost_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
+    let r = radius_sm();
     div()
         .id(id)
         .flex()
@@ -635,19 +745,20 @@ pub fn ghost_button(id: impl Into<ElementId>, label: impl Into<String>) -> State
         .justify_center()
         .px(px(10.0))
         .py(px(4.0))
-        .rounded(px(4.0))
+        .rounded(r)
         .border_1()
         .border_color(border_default())
         .text_size(font_px(12.0))
         .text_color(text_secondary())
         .cursor_pointer()
         .hover(|el| el.border_color(accent()).text_color(accent()))
-        .wave_rounded(px(4.0))
+        .wave_rounded(r)
         .child(label.into())
 }
 
 /// 主按钮(实心 accent,带亮色对比水波纹与移入波动)。
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
+    let r = radius_sm();
     div()
         .id(id)
         .flex()
@@ -655,13 +766,13 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<String>) -> Sta
         .justify_center()
         .px(px(12.0))
         .py(px(4.0))
-        .rounded(px(4.0))
+        .rounded(r)
         .bg(accent())
         .text_size(font_px(12.0))
         .text_color(bg_base())
         .cursor_pointer()
         .hover(|el| el.opacity(0.9))
-        .wave_tint(px(4.0), bg_base())
+        .wave_tint(r, bg_base())
         .child(label.into())
 }
 
@@ -671,6 +782,7 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<String>) -> Sta
 /// hover 样式,第二次直接 panic(`hover style already set`),而 `ghost_button`
 /// 里已经设过了。
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
+    let r = radius_sm();
     div()
         .id(id)
         .flex()
@@ -678,14 +790,14 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<String>) -> Stat
         .justify_center()
         .px(px(10.0))
         .py(px(4.0))
-        .rounded(px(4.0))
+        .rounded(r)
         .border_1()
         .border_color(border_default())
         .text_size(font_px(12.0))
         .text_color(text_secondary())
         .cursor_pointer()
         .hover(|el| el.border_color(color_error()).text_color(color_error()))
-        .wave_tint(px(4.0), color_error())
+        .wave_tint(r, color_error())
         .child(label.into())
 }
 
@@ -803,7 +915,7 @@ pub fn settings_card() -> Div {
     div()
         .px(px(12.0))
         .py(px(10.0))
-        .rounded(px(6.0))
+        .rounded(radius_md())
         .bg(bg_base())
         .border_1()
         .border_color(border_subtle())

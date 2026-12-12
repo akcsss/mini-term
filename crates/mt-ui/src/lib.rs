@@ -115,7 +115,9 @@ pub use terminal::{
     TerminalTheme, TerminalView, is_text_input_key, keystroke_to_bytes, paste_to_bytes, rgb8,
 };
 pub use theme_bridge::{
-    Appearance, AppliedThemePack, BackgroundArt, ThemePackColors, ThemePackDef, ThemeTokens,
+    Appearance, AppliedThemePack, BackgroundArt, ChatAccentMode, ChatThemePack, ChatUserStyle,
+    DiffThemePack, ExtraPaletteColors, SyntaxThemePack, ThemePackChat, ThemePackColors,
+    ThemePackDef, ThemePackDiff, ThemePackSyntax, ThemeSurfaceStyle, ThemeTokens,
     switch_to_builtin, switch_to_theme_pack,
 };
 

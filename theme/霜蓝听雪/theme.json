@@ -18,12 +18,60 @@
     "highlight": "#a5d4c2",
     "text": "#e5eef8",
     "muted": "#bdcce1",
-    "line": "#45617f"
+    "line": "#45617f",
+    "error": "#f0adb9",
+    "aiWorking": "#e0bf91",
+    "attention": "#eab18a",
+    "folder": "#e0bf91",
+    "file": "#a0dbe8",
+    "ai": "#c9b6e8"
   },
   "effects": {
     "surfaceOpacity": 0.9,
     "backgroundDim": 0.22,
-    "terminalOpacity": 0.78
+    "terminalOpacity": 0.78,
+    "surfaceRadius": "10px",
+    "surfaceBlur": "14px",
+    "overlayScrim": "rgba(12, 20, 32, 0.52)",
+    "shadowStrength": 0.9
+  },
+  "chat": {
+    "accentMode": "monochrome",
+    "userStyle": "bubble",
+    "surfaceOpacity": 0.78,
+    "userBubbleBg": "#233852",
+    "userBubbleBorder": "#9bd8f444",
+    "composerBg": "#1d3047",
+    "composerBorder": "#3e5977",
+    "composerFocusBorder": "#9bd8f466",
+    "composerGlow": "#9bd8f4",
+    "codeBg": "#142233",
+    "codeHeaderBg": "#1d2f46",
+    "codeBorder": "#38526e",
+    "inlineCodeBg": "#22364f",
+    "inlineCodeBorder": "#426080",
+    "cardBg": "#1f3249",
+    "cardBorder": "#405b78",
+    "popoverBg": "#243a54",
+    "searchMatchBg": "rgba(224, 191, 145, 0.42)",
+    "searchCurrentBg": "rgba(155, 216, 244, 0.50)",
+    "progressFill": "#9bd8f4"
+  },
+  "syntax": {
+    "keyword": "#d4b5ec",
+    "string": "#a5d4c2",
+    "number": "#e0bf91",
+    "function": "#9bd8f4",
+    "type": "#a0dbe8",
+    "property": "#aac9ef",
+    "tag": "#f0adb9",
+    "comment": "#89a2be",
+    "operator": "#b6c7dc"
+  },
+  "diff": {
+    "addText": "#a5d4c2",
+    "delText": "#f0adb9",
+    "modText": "#9bd8f4"
   },
   "terminal": {
     "foreground": "#e5eef8",

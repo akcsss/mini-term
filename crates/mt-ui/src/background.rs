@@ -44,12 +44,14 @@
 //! ⚠️ **overdraw**:窗口级铺一张 + 每个终端再铺一张 = 同一块像素画两遍图两遍纱罩,
 //! 而且两层纱罩会把 dim 平方。两者**二选一**,别同时开。
 
+use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
     App, Bounds, ContentMask, Corners, DevicePixels, Element, GlobalElementId, ImageAssetLoader,
-    InspectorElementId, LayoutId, Pixels, RenderImage, Resource, Size, Style, Window, fill, point,
-    px, size,
+    InspectorElementId, LayoutId, Pixels, RenderImage, Resource, Size, Style, Window, fill,
+    linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::theme_bridge::BackgroundArt;
@@ -123,6 +125,148 @@ enum ArtSource {
     Prepared(Option<Arc<RenderImage>>),
 }
 
+/// 解码期静态模糊背景图缓存键（`blur_tenths` = 逻辑 px × 10，避免 f32 无法 Hash）。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct BlurredBgKey {
+    path: Arc<Path>,
+    blur_tenths: u16,
+}
+
+/// 窗口背景图在 `backgroundBlur > 0` 时使用的异步预模糊资产：
+/// 后台解码原图 → 限幅降采样（长边 ≤ 1280px）→ 两趟滑窗盒模糊（近似高斯）→ 缓存，
+/// 渲染期零逐帧模糊开销。
+enum BlurredBackgroundAsset {}
+
+impl gpui::Asset for BlurredBackgroundAsset {
+    type Source = BlurredBgKey;
+    type Output = Option<Arc<RenderImage>>;
+
+    fn load(
+        key: Self::Source,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        let decode = <ImageAssetLoader as gpui::Asset>::load(Resource::Path(key.path.clone()), cx);
+        let blur_px = f32::from(key.blur_tenths) / 10.0;
+        async move {
+            let full = decode.await.ok()?;
+            blur_render_image(&full, blur_px)
+        }
+    }
+}
+
+/// 预模糊背景图的最大边长（px）：模糊图不需要 4K 纹理，降采样后既快又省显存，
+/// 保持原始宽高比所以 [`fit_bounds`] 的 cover + focus 裁切完全一致。
+const BLUR_MAX_DIM: u32 = 1280;
+
+fn blur_render_image(full: &RenderImage, blur_px: f32) -> Option<Arc<RenderImage>> {
+    let size = full.size(0);
+    let src_w = u32::try_from(size.width.0).ok()?;
+    let src_h = u32::try_from(size.height.0).ok()?;
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let src = full.as_bytes(0)?;
+    let max_side = src_w.max(src_h);
+    let scale = if max_side > BLUR_MAX_DIM {
+        BLUR_MAX_DIM as f32 / max_side as f32
+    } else {
+        1.0
+    };
+    let dst_w = ((src_w as f32 * scale).round() as u32).max(1) as usize;
+    let dst_h = ((src_h as f32 * scale).round() as u32).max(1) as usize;
+    let mut buf = downscale_bgra(src, src_w as usize, src_h as usize, dst_w, dst_h);
+    // 盒模糊两趟等效标准差约为 1.15 * radius，且降采样图再放大到屏幕会按 1/scale 放大模糊感；
+    // 按 0.5 系数折算，使声明的 backgroundBlur 数值贴近 CSS blur(Npx) 的直观观感。
+    let passes = if blur_px <= 1.5 { 1 } else { 2 };
+    let radius = ((blur_px * scale * 0.5).round() as usize).clamp(1, 16);
+    box_blur_bgra(&mut buf, dst_w, dst_h, radius, passes);
+    for px_bytes in buf.chunks_exact_mut(4) {
+        px_bytes[3] = 0xFF;
+    }
+    let img = image::RgbaImage::from_raw(dst_w as u32, dst_h as u32, buf)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
+}
+
+/// 纯 Rust 双线性降采样（BGRA 4 字节像素，零 unsafe，保持原始比例）。
+fn downscale_bgra(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+    if sw == dw && sh == dh {
+        return src.to_vec();
+    }
+    let mut dst = vec![0u8; dw * dh * 4];
+    let sx_ratio = sw as f32 / dw as f32;
+    let sy_ratio = sh as f32 / dh as f32;
+    for y in 0..dh {
+        let fy = (y as f32 + 0.5) * sy_ratio - 0.5;
+        let y0 = (fy.floor() as isize).clamp(0, sh as isize - 1) as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let wy = (fy - y0 as f32).clamp(0.0, 1.0);
+        for x in 0..dw {
+            let fx = (x as f32 + 0.5) * sx_ratio - 0.5;
+            let x0 = (fx.floor() as isize).clamp(0, sw as isize - 1) as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let wx = (fx - x0 as f32).clamp(0.0, 1.0);
+
+            let i00 = (y0 * sw + x0) * 4;
+            let i10 = (y0 * sw + x1) * 4;
+            let i01 = (y1 * sw + x0) * 4;
+            let i11 = (y1 * sw + x1) * 4;
+            let out = (y * dw + x) * 4;
+            for c in 0..3 {
+                let top = src[i00 + c] as f32 * (1.0 - wx) + src[i10 + c] as f32 * wx;
+                let bot = src[i01 + c] as f32 * (1.0 - wx) + src[i11 + c] as f32 * wx;
+                dst[out + c] = (top * (1.0 - wy) + bot * wy).round().clamp(0.0, 255.0) as u8;
+            }
+            dst[out + 3] = 0xFF;
+        }
+    }
+    dst
+}
+
+/// 就地滑窗盒模糊（BGRA，每趟横竖各一遍，两趟近似高斯；边缘复制不发暗）。
+fn box_blur_bgra(buf: &mut [u8], w: usize, h: usize, radius: usize, passes: usize) {
+    if w == 0 || h == 0 || radius == 0 || passes == 0 {
+        return;
+    }
+    let mut tmp = vec![0u8; buf.len()];
+    for _ in 0..passes {
+        blur_line(buf, &mut tmp, w, h, radius, |x, y| (y * w + x) * 4);
+        blur_line(&tmp, buf, h, w, radius, |y, x| (y * w + x) * 4);
+    }
+}
+
+fn blur_line(
+    src: &[u8],
+    dst: &mut [u8],
+    len: usize,
+    lanes: usize,
+    radius: usize,
+    index: impl Fn(usize, usize) -> usize,
+) {
+    let count = (2 * radius + 1) as u32;
+    let clamp = |i: isize| i.clamp(0, len as isize - 1) as usize;
+    for lane in 0..lanes {
+        let mut acc = [0u32; 3];
+        for i in -(radius as isize)..=(radius as isize) {
+            let p = index(clamp(i), lane);
+            acc[0] += src[p] as u32;
+            acc[1] += src[p + 1] as u32;
+            acc[2] += src[p + 2] as u32;
+        }
+        for x in 0..len {
+            let q = index(x, lane);
+            dst[q] = (acc[0] / count) as u8;
+            dst[q + 1] = (acc[1] / count) as u8;
+            dst[q + 2] = (acc[2] / count) as u8;
+            let add = index(clamp(x as isize + radius as isize + 1), lane);
+            let sub = index(clamp(x as isize - radius as isize), lane);
+            for c in 0..3 {
+                acc[c] += src[add + c] as u32;
+                acc[c] -= src[sub + c] as u32;
+            }
+        }
+    }
+}
+
 impl BackgroundArtElement {
     pub fn new(art: BackgroundArt) -> Self {
         Self {
@@ -160,6 +304,13 @@ impl BackgroundArtElement {
         if let ArtSource::Prepared(image) = &self.source {
             return image.clone();
         }
+        if self.art.blur > 0.05 {
+            let key = BlurredBgKey {
+                path: Arc::from(self.art.image.as_path()),
+                blur_tenths: (self.art.blur.clamp(0.0, 24.0) * 10.0).round() as u16,
+            };
+            return window.use_asset::<BlurredBackgroundAsset>(&key, cx).flatten();
+        }
         let resource = Resource::Path(self.art.image.clone().into());
         window
             .use_asset::<ImageAssetLoader>(&resource, cx)
@@ -175,6 +326,10 @@ impl BackgroundArtElement {
         let img_bounds = fit_bounds(bounds, data.size(0), self.art.focus, self.fit);
         let mut dim = self.art.dim;
         dim.a *= self.opacity;
+        let dim_bottom = self.art.dim_bottom.map(|mut c| {
+            c.a *= self.opacity;
+            c
+        });
         // 裁到容器内:cover 一定有一维溢出,不裁会糊到邻居身上
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if window
@@ -183,9 +338,22 @@ impl BackgroundArtElement {
             {
                 return;
             }
-            // 纱罩与图合成在同一块 bounds 上(原版是同一个 background 的两层)
-            if dim.a > 0.0 {
-                window.paint_quad(fill(bounds, dim));
+            // 纱罩与图合成在同一块 bounds 上；支持纯色或自顶向下的双色渐变纱罩
+            match dim_bottom {
+                Some(bottom) if dim.a > 0.0 || bottom.a > 0.0 => {
+                    window.paint_quad(fill(
+                        bounds,
+                        linear_gradient(
+                            180.0,
+                            linear_color_stop(dim, 0.0),
+                            linear_color_stop(bottom, 1.0),
+                        ),
+                    ));
+                }
+                _ if dim.a > 0.0 => {
+                    window.paint_quad(fill(bounds, dim));
+                }
+                _ => {}
             }
         });
     }
@@ -320,5 +488,20 @@ mod tests {
             tuple(fit_bounds(zero, img(10, 10), (0.5, 0.5), Fit::Cover)),
             tuple(zero)
         );
+    }
+
+    #[test]
+    fn 背景图盒模糊与降采样保持纯色不变() {
+        let src = vec![40u8, 80, 120, 255].repeat(16);
+        let scaled = downscale_bgra(&src, 4, 4, 2, 2);
+        assert_eq!(scaled.len(), 16);
+        for px in scaled.chunks_exact(4) {
+            assert_eq!(px, &[40, 80, 120, 255]);
+        }
+        let mut buf = scaled;
+        box_blur_bgra(&mut buf, 2, 2, 2, 2);
+        for px in buf.chunks_exact(4) {
+            assert_eq!(&px[..3], &[40, 80, 120]);
+        }
     }
 }

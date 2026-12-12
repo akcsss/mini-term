@@ -79,7 +79,7 @@ impl MessageStyles {
         Self {
             body: message_markdown_style(tokens, typo, tokens.text_body, false),
             body_wrapped: message_markdown_style(tokens, typo, tokens.text_body, true),
-            user: message_markdown_style(tokens, typo, tokens.text_strong, false),
+            user: message_markdown_style(tokens, typo, tokens.user_bubble_text, false),
         }
     }
 }
@@ -116,14 +116,14 @@ pub(super) fn message_markdown_style(
         left: Some(px(1.0).into()),
     };
     code_block.border_color = Some(tokens.code_border);
-    code_block.corner_radii = all_corners(8.0);
+    code_block.corner_radii = all_corners(tokens.code_radius);
     code_block.padding.top = Some(px(CODE_BLOCK_TOP_PAD).into());
     code_block.padding.left = Some(px(14.0).into());
     code_block.padding.right = Some(px(14.0).into());
     code_block.padding.bottom = Some(px(12.0).into());
 
     let mut table = StyleRefinement {
-        corner_radii: all_corners(6.0),
+        corner_radii: all_corners(tokens.control_radius),
         ..Default::default()
     };
     table.text.font_size = Some(px(typo.body_px * 0.93).into());
@@ -141,7 +141,7 @@ pub(super) fn message_markdown_style(
         .border_color(tokens.inline_code_border)
         .px(px(4.0))
         .py(px(1.0));
-    inline_code.corner_radii = all_corners(5.0);
+    inline_code.corner_radii = all_corners((tokens.control_radius - 1.0).max(0.0));
     inline_code.text.font_size = Some(typo.code_size().into());
 
     let body = typo.body_size();
@@ -476,6 +476,15 @@ pub(super) fn render_assistant_message(
         .group(group)
         .relative()
         .w_full()
+        .when_some(tokens.assistant_surface_bg, |el, bg| {
+            el.px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(tokens.card_radius))
+                .bg(bg)
+                .when_some(tokens.assistant_surface_border, |el, border| {
+                    el.border_1().border_color(border)
+                })
+        })
         .text_size(typo.body_size())
         .line_height(typo.body_line_height())
         .text_color(tokens.text_body)
@@ -832,7 +841,7 @@ pub(super) fn render_user_bubble(
             div()
                 .text_size(typo.body_size())
                 .line_height(typo.body_line_height())
-                .text_color(tokens.text_strong)
+                .text_color(tokens.user_bubble_text)
                 .child({
                     let md_id = SharedString::from(format!("user-md-{key}"));
                     // 查找打开期间改用自管 state（挂区间高亮，R5#4）
@@ -889,18 +898,39 @@ pub(super) fn render_user_bubble(
             })
     });
 
+    let user_style = tokens.user_style;
+    let is_bubble = matches!(user_style, mt_ui::theme_bridge::ChatUserStyle::Bubble);
+    let is_stripe = matches!(user_style, mt_ui::theme_bridge::ChatUserStyle::Stripe);
     let bubble = div()
-        .max_w(relative(0.8))
+        .relative()
+        .when(is_bubble, |el| el.max_w(relative(0.8)))
+        .when(!is_bubble, |el| el.w_full())
         .min_w_0()
-        .px(px(14.0))
-        .py(px(10.0))
-        .rounded(px(12.0))
+        .when(is_stripe, |el| {
+            el.overflow_hidden()
+                .pl(px(16.0))
+                .pr(px(14.0))
+                .py(px(10.0))
+        })
+        .when(!is_stripe, |el| el.px(px(14.0)).py(px(10.0)))
+        .rounded(px(tokens.bubble_radius))
         .bg(tokens.user_bubble_bg)
         .border_1()
         .border_color(tokens.user_bubble_border)
         .flex()
         .flex_col()
         .gap(px(6.0))
+        .when(is_stripe, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(3.0))
+                    .bg(tokens.user_stripe_accent),
+            )
+        })
         .children(quote_chip)
         .when(!attachments.is_empty(), |el| {
             el.child(render_sent_attachments(
@@ -1026,7 +1056,8 @@ pub(super) fn render_user_bubble(
         .w_full()
         .flex()
         .flex_col()
-        .items_end()
+        .when(is_bubble, |el| el.items_end())
+        .when(!is_bubble, |el| el.items_stretch())
         .on_mouse_down(
             MouseButton::Right,
             move |ev: &MouseDownEvent, window, cx| {

@@ -228,7 +228,7 @@ export const agentSession = {
     changedFilesCountOne: "{count} 个文件变更",
     diffEdited: "编辑",
     turnDiffFileDeleted: "已删除",
-    turnDiffHiddenToast: "以后不再显示回合改动汇总，可在 设置 → 外观 → AI 聊天界面 中恢复",
+    turnDiffHiddenToast: "已隐藏回合改动汇总",
     turnDiffHide: "隐藏",
     turnDiffShowDiff: "显示 diff：{path}",
     // ── B3 工具行 zh ──
@@ -801,7 +801,7 @@ export const agentSession = {
     changedFilesCountOne: "{count} changed file",
     diffEdited: "Edited",
     turnDiffFileDeleted: "Deleted",
-    turnDiffHiddenToast: "Mini-Term won't show turn diffs anymore. Turn them back on in Settings → Appearance → AI chat interface.",
+    turnDiffHiddenToast: "Turn diff summaries are now hidden.",
     turnDiffHide: "Hide",
     turnDiffShowDiff: "Show diff: {path}",
     // ── B3 工具行 en ──

@@ -156,8 +156,9 @@ fn composer_glow_shadow(
     window.request_animation_frame();
     let mut ring = tokens.ring;
     ring.a *= strength;
-    let mut halo = tokens.text_strong;
-    halo.a *= 0.35 * strength;
+    let mut halo = tokens.composer_glow;
+    let glow_scale = tokens.shadow_strength.clamp(0.65, 1.5);
+    halo.a *= 0.35 * strength * glow_scale;
     Some(vec![
         gpui::BoxShadow {
             color: ring,
@@ -596,11 +597,15 @@ pub(super) fn render_composer(
                         .id("agent-composer-card")
                         .debug_selector(|| "agent-composer-card".into())
                         .p(px(6.0))
-                        .rounded(px(14.0))
+                        .rounded(px(tokens.composer_radius))
                         .bg(tokens.composer_bg)
                         .border_1()
-                        .border_color(tokens.composer_border)
-                        .shadow_xs()
+                        .border_color(if composer_focused {
+                            tokens.composer_focus_border
+                        } else {
+                            tokens.composer_border
+                        })
+                        .when(tokens.shadow_strength > 0.05, |el| el.shadow_xs())
                         .when_some(composer_glow_shadow(view, tokens, window), |el, shadow| {
                             el.shadow(shadow)
                         })
@@ -1619,11 +1624,11 @@ fn render_queued_card(
 
     let mut card = div()
         .w_full()
-        .rounded(px(8.0))
+        .rounded(px(tokens.card_radius))
         .bg(ui::with_alpha(tokens.muted_bg, tokens.muted_bg.a * 0.5))
         .border_1()
         .border_color(tokens.border_card)
-        .shadow_xs()
+        .when(tokens.shadow_strength > 0.05, |el| el.shadow_xs())
         .text_size(typo.xs_size())
         .flex()
         .flex_col()
@@ -1887,7 +1892,7 @@ fn render_queued_edit_row(
         .key_context(QUEUED_EDIT_CONTEXT)
         .my(px(2.0))
         .p(px(6.0))
-        .rounded(px(8.0))
+        .rounded(px(tokens.card_radius))
         .bg(tokens.composer_bg)
         .border_1()
         .border_color(tokens.composer_border)
@@ -2234,11 +2239,11 @@ fn render_completion_popup(
                     .max_h(px(288.0))
                     .overflow_y_scroll()
                     .track_scroll(&view.completion_scroll)
-                    .rounded(px(10.0))
+                    .rounded(px(tokens.popover_radius))
                     .bg(tokens.popover_bg)
                     .border_1()
                     .border_color(tokens.border_card)
-                    .shadow_md()
+                    .when(tokens.shadow_strength > 0.05, |el| el.shadow_md())
                     .p(px(4.0))
                     .flex()
                     .flex_col()

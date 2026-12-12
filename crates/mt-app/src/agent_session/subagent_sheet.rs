@@ -387,7 +387,7 @@ impl AgentSessionView {
                 .w_full()
                 .px(px(14.0))
                 .py(px(10.0))
-                .rounded(px(12.0))
+                .rounded(px(tokens.bubble_radius))
                 .border_1()
                 .border_color(tokens.user_bubble_border)
                 .bg(tokens.user_bubble_bg)

@@ -1457,10 +1457,10 @@ pub(super) fn session_markdown_style(
     };
     code_block.border_color = Some(tokens.code_border);
     code_block.corner_radii = gpui::CornersRefinement {
-        top_left: Some(px(8.0).into()),
-        top_right: Some(px(8.0).into()),
-        bottom_right: Some(px(8.0).into()),
-        bottom_left: Some(px(8.0).into()),
+        top_left: Some(px(tokens.code_radius).into()),
+        top_right: Some(px(tokens.code_radius).into()),
+        bottom_right: Some(px(tokens.code_radius).into()),
+        bottom_left: Some(px(tokens.code_radius).into()),
     };
     code_block.padding.top = Some(px(CODE_HEADER_HEIGHT).into());
 

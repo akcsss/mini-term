@@ -18,14 +18,62 @@
     "highlight": "#8ddfa8",
     "text": "#ede4f2",
     "muted": "#9a8caf",
-    "line": "#3a2d52"
+    "line": "#3a2d52",
+    "error": "#ff6d7a",
+    "aiWorking": "#ffc971",
+    "attention": "#ff9a62",
+    "folder": "#ffc971",
+    "file": "#74d7ce",
+    "ai": "#c792ea"
   },
   "effects": {
     "surfaceOpacity": 0.72,
     "backgroundDim": 0.4,
     "terminalOpacity": 0.55,
     "surfaceRadius": "12px",
-    "surfaceBlur": "14px"
+    "surfaceBlur": "14px",
+    "overlayScrim": "rgba(10, 6, 18, 0.52)",
+    "shadowStrength": 1.1
+  },
+  "chat": {
+    "accentMode": "themed",
+    "userStyle": "bubble",
+    "surfaceOpacity": 0.76,
+    "userBubbleBg": "#271a38",
+    "userBubbleBorder": "#ff9a6255",
+    "composerBg": "#1b1328",
+    "composerBorder": "#3a2d52",
+    "composerFocusBorder": "#ff9a6299",
+    "composerGlow": "#ff9a62",
+    "codeBg": "#110c1b",
+    "codeHeaderBg": "#1a1228",
+    "codeBorder": "#35274b",
+    "inlineCodeBg": "#241835",
+    "inlineCodeBorder": "#43315e",
+    "cardBg": "#1d142c",
+    "cardBorder": "#3c2e54",
+    "popoverBg": "#221833",
+    "questionBandBg": "#ff9a621f",
+    "questionCardBorder": "#ff9a6266",
+    "searchMatchBg": "rgba(255, 201, 113, 0.42)",
+    "searchCurrentBg": "rgba(255, 154, 98, 0.58)",
+    "progressFill": "#ff9a62"
+  },
+  "syntax": {
+    "keyword": "#c792ea",
+    "string": "#8ddfa8",
+    "number": "#ffc971",
+    "function": "#82aaff",
+    "type": "#74d7ce",
+    "property": "#ff9a62",
+    "tag": "#ff6d7a",
+    "comment": "#8b7da6",
+    "operator": "#b7a8cc"
+  },
+  "diff": {
+    "addText": "#8ddfa8",
+    "delText": "#ff6d7a",
+    "modText": "#82aaff"
   },
   "terminal": {
     "foreground": "#ede4f2",

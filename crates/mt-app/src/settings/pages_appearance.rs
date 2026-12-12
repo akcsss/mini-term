@@ -15,7 +15,6 @@ use gpui::{
     ParentElement, PathPromptOptions, RenderImage, Resource, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::input::Input;
 use mt_ui::theme_bridge::{ThemePackListing, ThemeSlot, resolve_theme_pack};
 
 use crate::i18n::{Locale, t, tr};
@@ -58,6 +57,12 @@ pub(super) struct ThemeCard {
     terminal_surface: Hsla,
     accent: Hsla,
     text: Hsla,
+    /// 迷你预览的圆角与 GUI 会话用户气泡风格缩影（来自 `effects.surfaceRadius` 与 `chat`）。
+    preview_radius: f32,
+    chat_bubble_bg: Hsla,
+    chat_bubble_border: Hsla,
+    chat_user_style: mt_ui::theme_bridge::ChatUserStyle,
+    chat_themed_accent: bool,
     /// 背景图氛围层参数(包里没声明 / 文件不在盘上 = `None`)。
     ///
     /// 与窗口级那一层(`main.rs` 的 `mt_ui::background_art`)**是同一份数据、
@@ -80,6 +85,24 @@ impl ThemeCard {
     fn from_listing(listing: &ThemePackListing) -> Self {
         let ThemePackListing { theme_id, def, dir } = listing;
         let applied = resolve_theme_pack(def, Some(dir));
+        let accent = applied.color(ThemeSlot::Accent);
+        let text = applied.color(ThemeSlot::Text);
+        let panel_alt = applied.color(ThemeSlot::PanelAlt);
+        let preview_radius = applied
+            .surface_style
+            .surface_radius
+            .map(|r| (r * 0.35).clamp(1.0, 6.0))
+            .unwrap_or(3.0);
+        let chat_bubble_bg = applied
+            .chat
+            .user_bubble_bg
+            .unwrap_or_else(|| ui::with_alpha(panel_alt, 0.86));
+        let chat_bubble_border = applied
+            .chat
+            .user_bubble_border
+            .unwrap_or_else(|| ui::with_alpha(accent, 0.45));
+        let chat_themed_accent =
+            applied.chat.accent_mode == mt_ui::theme_bridge::ChatAccentMode::Themed;
         Self {
             theme_id: theme_id.clone(),
             name: def.name.clone(),
@@ -91,8 +114,13 @@ impl ThemeCard {
             // 终端底色直接取成品:带图的包这里已经是 `background × terminalOpacity`,
             // 不带图的包是作者声明的 `terminal.background` 原色(不透明)
             terminal_surface: applied.terminal.background,
-            accent: applied.color(ThemeSlot::Accent),
-            text: applied.color(ThemeSlot::Text),
+            accent,
+            text,
+            preview_radius,
+            chat_bubble_bg,
+            chat_bubble_border,
+            chat_user_style: applied.chat.user_style,
+            chat_themed_accent,
             // 图找不找得到由 `resolve_theme_pack` 判(它按不到图 = 没有背景图处理,
             // 与真实应用时同一条判据),这里不再自己 `is_file()` 一遍
             art: applied.background.clone(),
@@ -248,7 +276,6 @@ impl SettingsView {
             );
         }
 
-        let chat_section = self.render_chat_appearance(cx);
         page_root()
             .child(section("appearance.language").child(ui::setting_row(
                 t("settings", "appearance.languageLabel"),
@@ -273,318 +300,8 @@ impl SettingsView {
                         cx,
                     )),
             )
-            .child(chat_section)
             .child(self.render_theme_packs(window, cx))
             .into_any_element()
-    }
-
-    /// 「AI 聊天界面」段（orca `AppearanceChatSection` + 聊天行为三项）：对比度、字体（带预览）、
-    /// 文字大小、代码文字大小、行高、宽度、重置聊天外观，再接发送时滚到最新 / 返回时标记新消息 /
-    /// 显示回合改动汇总 / 运行中按 Enter。与 ⚙ 菜单、Ctrl+= / Ctrl+- / Ctrl+0 读写同一份配置，实时双向同步。
-    fn render_chat_appearance(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        use mt_app_core::agent_session::{
-            CHAT_CODE_FONT_SIZE_MAX, CHAT_CODE_FONT_SIZE_MIN, CHAT_CONTRAST_MAX, CHAT_CONTRAST_MIN,
-            CHAT_FONT_SIZE_DEFAULT, CHAT_FONT_SIZE_MAX, CHAT_FONT_SIZE_MIN, CHAT_LINE_HEIGHT_MAX,
-            CHAT_LINE_HEIGHT_MIN, CHAT_LINE_HEIGHT_STEP, ChatTypeScale,
-        };
-        let (
-            font_size,
-            code_size,
-            line_height,
-            contrast,
-            width,
-            enter_to_queue,
-            scroll_on_send,
-            mark_new,
-            family,
-        ) = {
-            let store = self.store.read(cx);
-            (
-                store.chat_font_size(),
-                store.chat_code_font_size(),
-                store.chat_line_height(),
-                store.chat_contrast(),
-                store.chat_content_width().to_string(),
-                store.chat_enter_to_queue(),
-                store.chat_scroll_to_latest_on_send(),
-                store.chat_mark_new_messages(),
-                store.chat_font_family().and_then(ui::first_font_family),
-            )
-        };
-        let show_turn_diffs = self.store.read(cx).chat_show_turn_diffs();
-        let prompt_suggestions = self.store.read(cx).chat_prompt_suggestions();
-
-        let mut width_group = choice_group();
-        for (value, label_key) in [
-            ("comfortable", "appearance.chatWidthComfortable"),
-            ("wide", "appearance.chatWidthWide"),
-            ("full", "appearance.chatWidthFull"),
-        ] {
-            width_group = width_group.child(
-                segment_choice_button(
-                    SharedString::from(format!("chat-width-{value}")),
-                    t("settings", label_key),
-                    width == value,
-                )
-                .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.set_chat_content_width(value, cx));
-                })),
-            );
-        }
-
-        let mut send_mode_group = choice_group();
-        for (enter_queues, id, label_key) in [
-            (true, "chat-send-queue", "appearance.chatEnterQueue"),
-            (false, "chat-send-steer", "appearance.chatEnterSteer"),
-        ] {
-            send_mode_group = send_mode_group.child(
-                segment_choice_button(id, t("settings", label_key), enter_to_queue == enter_queues)
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.set_chat_enter_to_queue(enter_queues, cx)
-                        });
-                    })),
-            );
-        }
-
-        let font_size_desc = tr!(
-            "settings",
-            "appearance.chatFontSizeDesc",
-            increase = crate::hotkeys::hotkey_label("zoomIn"),
-            decrease = crate::hotkeys::hotkey_label("zoomOut"),
-        );
-        let font_stepper = chat_stepper(
-            "chat-font",
-            format!("{font_size}px"),
-            font_size > CHAT_FONT_SIZE_MIN,
-            font_size < CHAT_FONT_SIZE_MAX,
-            move |this, cx| {
-                let next = (font_size - 1).max(CHAT_FONT_SIZE_MIN);
-                this.store.update(cx, |s, cx| {
-                    s.set_chat_font_size((next != CHAT_FONT_SIZE_DEFAULT).then_some(next), cx)
-                });
-            },
-            move |this, cx| {
-                let next = (font_size + 1).min(CHAT_FONT_SIZE_MAX);
-                this.store.update(cx, |s, cx| {
-                    s.set_chat_font_size((next != CHAT_FONT_SIZE_DEFAULT).then_some(next), cx)
-                });
-            },
-            cx,
-        );
-        let code_stepper = chat_stepper(
-            "chat-code-font",
-            format!("{code_size}px"),
-            code_size > CHAT_CODE_FONT_SIZE_MIN,
-            code_size < CHAT_CODE_FONT_SIZE_MAX,
-            move |this, cx| {
-                this.store.update(cx, |s, cx| {
-                    s.set_chat_code_font_size(Some(code_size - 1), cx)
-                });
-            },
-            move |this, cx| {
-                this.store.update(cx, |s, cx| {
-                    s.set_chat_code_font_size(Some(code_size + 1), cx)
-                });
-            },
-            cx,
-        );
-        let step = f64::from(CHAT_LINE_HEIGHT_STEP);
-        let line_stepper = chat_stepper(
-            "chat-line-height",
-            format!("{line_height:.1}"),
-            line_height > f64::from(CHAT_LINE_HEIGHT_MIN) + 1e-6,
-            line_height < f64::from(CHAT_LINE_HEIGHT_MAX) - 1e-6,
-            move |this, cx| {
-                this.store.update(cx, |s, cx| {
-                    s.set_chat_line_height(Some(line_height - step), cx)
-                });
-            },
-            move |this, cx| {
-                this.store.update(cx, |s, cx| {
-                    s.set_chat_line_height(Some(line_height + step), cx)
-                });
-            },
-            cx,
-        );
-        let contrast_control = div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(ui::desc_text(t("settings", "appearance.chatSofter")))
-            .child(chat_stepper(
-                "chat-contrast",
-                contrast.to_string(),
-                contrast > CHAT_CONTRAST_MIN,
-                contrast < CHAT_CONTRAST_MAX,
-                move |this, cx| {
-                    let next = contrast
-                        .saturating_sub(CHAT_CONTRAST_STEP)
-                        .max(CHAT_CONTRAST_MIN);
-                    this.store
-                        .update(cx, |s, cx| s.set_chat_contrast(Some(next), cx));
-                },
-                move |this, cx| {
-                    let next = (contrast + CHAT_CONTRAST_STEP).min(CHAT_CONTRAST_MAX);
-                    this.store
-                        .update(cx, |s, cx| s.set_chat_contrast(Some(next), cx));
-                },
-                cx,
-            ))
-            .child(ui::desc_text(t("settings", "appearance.chatSharper")));
-
-        // 字体预览（orca `ChatFontFamilySetting` 底下那段）：聊天字体 + 正文字号 + 散文行高
-        let scale = ChatTypeScale::resolve(font_size, code_size, line_height as f32);
-        let preview = div()
-            .px(px(12.0))
-            .py(px(8.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(ui::border_default())
-            .text_size(px(scale.body_px))
-            .line_height(px(scale.prose_line_height_px))
-            .text_color(ui::text_primary())
-            .when_some(family, |el, family| el.font_family(family))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap(px(4.0))
-                    .child(t("settings", "appearance.chatFontPreview"))
-                    .child(
-                        ui::mono(div())
-                            .text_size(px(scale.code_px))
-                            .child("fontFamily"),
-                    ),
-            )
-            .child(t("settings", "appearance.chatFontPreviewLineSpacing"));
-
-        section("appearance.chatSection")
-            .child(ui::setting_row(
-                t("settings", "appearance.chatContrast"),
-                Some(
-                    ui::desc_text(t("settings", "appearance.chatContrastDesc")).into_any_element(),
-                ),
-                false,
-                contrast_control,
-            ))
-            .child(ui::setting_row(
-                t("settings", "appearance.chatFontFamily"),
-                Some(
-                    ui::desc_text(t("settings", "appearance.chatFontFamilyDesc"))
-                        .into_any_element(),
-                ),
-                false,
-                div().w(px(220.0)).child(Input::new(&self.txt_chat_font)),
-            ))
-            .child(preview)
-            .child(ui::setting_row(
-                t("settings", "appearance.chatFontSize"),
-                Some(ui::desc_text(font_size_desc).into_any_element()),
-                false,
-                font_stepper,
-            ))
-            .child(ui::setting_row(
-                t("settings", "appearance.chatCodeFontSize"),
-                Some(
-                    ui::desc_text(t("settings", "appearance.chatCodeFontSizeDesc"))
-                        .into_any_element(),
-                ),
-                false,
-                code_stepper,
-            ))
-            .child(ui::setting_row(
-                t("settings", "appearance.chatLineHeight"),
-                Some(
-                    ui::desc_text(t("settings", "appearance.chatLineHeightDesc"))
-                        .into_any_element(),
-                ),
-                false,
-                line_stepper,
-            ))
-            .child(ui::setting_row(
-                t("settings", "appearance.chatWidth"),
-                Some(ui::desc_text(t("settings", "appearance.chatWidthDesc")).into_any_element()),
-                false,
-                width_group,
-            ))
-            .child(ui::setting_row(
-                t("settings", "appearance.chatResetAppearance"),
-                Some(ui::desc_text(t("settings", "appearance.chatResetDesc")).into_any_element()),
-                false,
-                ui::ghost_button(
-                    "chat-appearance-reset",
-                    t("settings", "appearance.chatFontReset"),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.reset_chat_appearance(cx));
-                    this.txt_chat_font
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                })),
-            ))
-            .child(toggle_row(
-                "chat-scroll-to-latest-on-send",
-                "appearance.chatScrollToLatestOnSend",
-                "appearance.chatScrollToLatestOnSendDesc",
-                scroll_on_send,
-                false,
-                |this, next, _window, cx| {
-                    this.store.update(cx, |store, cx| {
-                        store.set_chat_scroll_to_latest_on_send(next, cx)
-                    });
-                },
-                cx,
-            ))
-            .child(toggle_row(
-                "chat-mark-new-messages",
-                "appearance.chatMarkNewMessages",
-                "appearance.chatMarkNewMessagesDesc",
-                mark_new,
-                false,
-                |this, next, _window, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.set_chat_mark_new_messages(next, cx));
-                },
-                cx,
-            ))
-            // 回合尾改动文件汇总卡：卡头「隐藏」写的就是这个键，这里可恢复（行为开关，重置外观不动它）
-            .child(toggle_row(
-                "chat-show-turn-diffs",
-                "appearance.chatShowTurnDiffs",
-                "appearance.chatShowTurnDiffsDesc",
-                show_turn_diffs,
-                false,
-                |this, next, _window, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.set_chat_show_turn_diffs(next, cx));
-                },
-                cx,
-            ))
-            // 提示建议（R1#42）：行为开关，重置外观不动它
-            .child(toggle_row(
-                "chat-prompt-suggestions",
-                "appearance.chatPromptSuggestions",
-                "appearance.chatPromptSuggestionsDesc",
-                prompt_suggestions,
-                false,
-                |this, next, _window, cx| {
-                    this.store
-                        .update(cx, |store, cx| store.set_chat_prompt_suggestions(next, cx));
-                },
-                cx,
-            ))
-            .child(ui::setting_row(
-                t("settings", "appearance.chatRunningEnter"),
-                Some(
-                    ui::desc_text(t("settings", "appearance.chatRunningEnterDesc"))
-                        .into_any_element(),
-                ),
-                false,
-                send_mode_group,
-            ))
     }
 
     /// 语言切换段控件。逐条对照 `src/components/LanguageToggle.tsx`:
@@ -803,7 +520,7 @@ impl SettingsView {
                         .child(mt_ui::background_art(art).prepared_image(thumb)),
                 )
             })
-            // 迷你侧栏(带包声明的 surfaceOpacity)
+            // 迷你侧栏(带包声明的 surfaceOpacity 与圆角风格)
             .child(
                 div()
                     .absolute()
@@ -811,7 +528,7 @@ impl SettingsView {
                     .top(px(6.0))
                     .bottom(px(6.0))
                     .w(px(48.0))
-                    .rounded(px(3.0))
+                    .rounded(px(card.preview_radius))
                     .px(px(6.0))
                     .py(px(4.0))
                     .flex()
@@ -826,7 +543,7 @@ impl SettingsView {
                     .child(mini_bar(22.0, card.text, 0.32))
                     .child(mini_bar(26.0, card.text, 0.24)),
             )
-            // 迷你终端区(带包声明的 terminalOpacity + 提示符)
+            // 迷你主区(含终端提示符 + GUI 会话用户消息缩影，展示气泡/竖线/通栏与圆角差异)
             .child(
                 div()
                     .absolute()
@@ -834,12 +551,12 @@ impl SettingsView {
                     .right(px(6.0))
                     .top(px(6.0))
                     .bottom(px(6.0))
-                    .rounded(px(3.0))
+                    .rounded(px(card.preview_radius))
                     .px(px(6.0))
                     .py(px(4.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .bg(card.terminal_surface)
                     .child(
                         div()
@@ -849,10 +566,80 @@ impl SettingsView {
                             .child(div().text_color(card.accent).child("\u{276f}"))
                             .child(div().text_color(card.text).child("Aa 字")),
                     )
-                    // 同上:多两行「输出」把 16:9 的框填满
-                    .child(mini_bar(40.0, card.text, 0.5))
-                    .child(mini_bar(56.0, card.text, 0.34))
-                    .child(mini_bar(30.0, card.text, 0.24)),
+                    // 迷你 GUI 会话用户消息缩影：一眼看出 Bubble / Stripe / Flat 与圆角个性
+                    .child({
+                        let is_bubble =
+                            card.chat_user_style == mt_ui::theme_bridge::ChatUserStyle::Bubble;
+                        let is_stripe =
+                            card.chat_user_style == mt_ui::theme_bridge::ChatUserStyle::Stripe;
+                        div()
+                            .w_full()
+                            .flex()
+                            .when(is_bubble, |el| el.justify_end())
+                            .child(
+                                div()
+                                    .relative()
+                                    .overflow_hidden()
+                                    .when(is_bubble, |el| el.w(px(58.0)))
+                                    .when(!is_bubble, |el| el.w_full())
+                                    .h(px(12.0))
+                                    .rounded(px(card.preview_radius))
+                                    .bg(card.chat_bubble_bg)
+                                    .border_1()
+                                    .border_color(card.chat_bubble_border)
+                                    .px(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .when(is_stripe, |el| {
+                                        el.pl(px(6.0)).child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .top_0()
+                                                .bottom_0()
+                                                .w(px(2.0))
+                                                .bg(if card.chat_themed_accent {
+                                                    card.accent
+                                                } else {
+                                                    card.chat_bubble_border
+                                                }),
+                                        )
+                                    })
+                                    .child(mini_bar(34.0, card.text, 0.72)),
+                            )
+                    })
+                    // 迷你助手输出与底栏指示
+                    .child(mini_bar(56.0, card.text, 0.42))
+                    .child(mini_bar(36.0, card.text, 0.28))
+                    .child(
+                        div()
+                            .mt_auto()
+                            .w_full()
+                            .h(px(10.0))
+                            .rounded(px(card.preview_radius))
+                            .border_1()
+                            .border_color(if card.chat_themed_accent {
+                                ui::with_alpha(card.accent, 0.55)
+                            } else {
+                                ui::with_alpha(card.text, 0.16)
+                            })
+                            .bg(card.panel_surface)
+                            .px(px(3.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(mini_bar(28.0, card.text, 0.3))
+                            .child(
+                                div()
+                                    .size(px(6.0))
+                                    .rounded_full()
+                                    .bg(if card.chat_themed_accent {
+                                        card.accent
+                                    } else {
+                                        card.text
+                                    }),
+                            ),
+                    ),
             );
 
         div()
@@ -1213,61 +1000,6 @@ impl SettingsView {
             )
             .into_any_element()
     }
-}
-
-/// 对比度步进器一格（orca 是 1 步长的滑块；这里用步进器，5 一格）。
-const CHAT_CONTRAST_STEP: u32 = 5;
-
-/// 放在 `setting_row` 右侧控件位里的分段按钮（聊天「宽度」「运行中按 Enter」）。
-/// `ui::choice_button` 是给整行铺满的分组用的（`flex_1`、没有左右内边距），塞进右侧
-/// `flex_none` 的控件位后每个按钮只剩文字宽，边框贴着字、几个按钮挤成一团（暗色下边框更淡、
-/// 更像连在一起，B3 E2E）。这里按 orca 分段控件给左右 12px 内边距与 64px 最小宽、不换行。
-fn segment_choice_button(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> gpui::Stateful<gpui::Div> {
-    ui::choice_button(id, label, selected)
-        .flex_none()
-        .min_w(px(64.0))
-        .px(px(12.0))
-        .whitespace_nowrap()
-}
-
-/// 「− 值 +」步进器：到边界的那一侧按钮置灰且不挂点击。
-#[allow(clippy::too_many_arguments)]
-fn chat_stepper(
-    id: &'static str,
-    value_text: String,
-    can_dec: bool,
-    can_inc: bool,
-    on_dec: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
-    on_inc: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
-    cx: &mut Context<SettingsView>,
-) -> gpui::Div {
-    let button = |suffix: &str, label: &'static str, enabled: bool| {
-        ui::ghost_button(SharedString::from(format!("{id}-{suffix}")), label)
-            .when(!enabled, |el| el.opacity(0.4).cursor_default())
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(button("dec", "−", can_dec).when(can_dec, |el| {
-            el.on_click(cx.listener(move |this, _, _window, cx| on_dec(this, cx)))
-        }))
-        .child(
-            ui::mono(div())
-                .min_w(px(44.0))
-                .flex()
-                .justify_center()
-                .text_size(ui::font_px(12.0))
-                .text_color(ui::text_primary())
-                .child(value_text),
-        )
-        .child(button("inc", "+", can_inc).when(can_inc, |el| {
-            el.on_click(cx.listener(move |this, _, _window, cx| on_inc(this, cx)))
-        }))
 }
 
 #[cfg(test)]

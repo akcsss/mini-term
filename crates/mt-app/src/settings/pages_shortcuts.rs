@@ -42,7 +42,7 @@ use crate::overlay;
 use crate::ui;
 use mt_ui::wave::WaveExt as _;
 
-use super::widgets::page_root;
+use super::widgets::{choice_group, page_root, section};
 use super::{SettingsPage, SettingsView};
 
 /// 快捷键页的界面状态。
@@ -125,8 +125,52 @@ impl SettingsView {
             );
         }
 
+        root = root.child(self.render_ai_chat_shortcuts_section(cx));
+
         root.child(ui::hint(t("settings", "shortcuts.footer")))
             .into_any_element()
+    }
+
+    /// 「AI 聊天」分组：运行中按 Enter / Ctrl+Enter 的排队与插话语义切换。
+    /// 两个选项文案较长，采用「上标题说明 + 下等宽双按钮」卡片排版，窄弹窗下也不挤压说明文字。
+    fn render_ai_chat_shortcuts_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let enter_to_queue = self.store.read(cx).chat_enter_to_queue();
+        let mut send_mode_group = choice_group();
+        for (enter_queues, id, label_key) in [
+            (true, "chat-send-queue", "shortcuts.chatEnterQueue"),
+            (false, "chat-send-steer", "shortcuts.chatEnterSteer"),
+        ] {
+            send_mode_group = send_mode_group.child(
+                ui::choice_button(id, t("settings", label_key), enter_to_queue == enter_queues)
+                    .px(px(12.0))
+                    .debug_selector(move || format!("settings-{id}"))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.store.update(cx, |store, cx| {
+                            store.set_chat_enter_to_queue(enter_queues, cx)
+                        });
+                    })),
+            );
+        }
+
+        section("shortcuts.aiChat").child(
+            ui::settings_card()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(ui::font_px(13.0))
+                                .text_color(ui::text_primary())
+                                .child(t("settings", "shortcuts.chatRunningEnter")),
+                        )
+                        .child(ui::desc_text(t("settings", "shortcuts.chatRunningEnterDesc"))),
+                )
+                .child(send_mode_group),
+        )
     }
 
     /// 页顶的「全部恢复默认」(有改动时才出),点一下先就地确认一次。

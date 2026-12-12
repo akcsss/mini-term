@@ -46,12 +46,16 @@ pub struct RawSnapshot {
 pub struct RawSnapshot;
 
 /// 后台收尾:模糊 + 置 alpha + 组 RenderImage。纯 CPU,任意线程可跑。
+/// `radius == 0` 表示当前主题包显式关闭弹窗毛玻璃，返回 `None` 退回纯色遮罩。
 #[cfg(windows)]
-pub fn finish(raw: RawSnapshot) -> Option<std::sync::Arc<gpui::RenderImage>> {
+pub fn finish(raw: RawSnapshot, radius: usize) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    if radius == 0 {
+        return None;
+    }
     let RawSnapshot { mut buf, w, h } = raw;
-    // 半径 3 跑两遍(两遍盒 ≈ 高斯,在 1/4 图上等效全尺寸 ~12px)——
-    // 残余的字符列纹理周期只有 2~4px,一遍小半径压不干净。
-    box_blur_bgra(&mut buf, w, h, 3, 2);
+    // 默认半径 3 跑两遍(两遍盒 ≈ 高斯,在 1/4 图上等效全尺寸 ~12px)；
+    // 外置主题包可通过 `effects.surfaceBlur` 调节半径或置 0 关闭。
+    box_blur_bgra(&mut buf, w, h, radius.clamp(1, 6), 2);
     // GDI 不维护 alpha 通道(常见留 0),RenderImage 是预乘语义,置 255。
     for px in buf.chunks_exact_mut(4) {
         px[3] = 0xFF;
@@ -64,7 +68,7 @@ pub fn finish(raw: RawSnapshot) -> Option<std::sync::Arc<gpui::RenderImage>> {
 }
 
 #[cfg(not(windows))]
-pub fn finish(_raw: RawSnapshot) -> Option<std::sync::Arc<gpui::RenderImage>> {
+pub fn finish(_raw: RawSnapshot, _radius: usize) -> Option<std::sync::Arc<gpui::RenderImage>> {
     None
 }
 

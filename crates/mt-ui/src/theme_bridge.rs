@@ -44,7 +44,7 @@ use crate::terminal::{TerminalTheme, rgb8};
 
 // ───────────────────────── theme.json 的形状 ─────────────────────────
 
-/// theme.json 的 10 个语义色（Dream Skin 契约）。前 7 个必填。
+/// theme.json 的语义色（Dream Skin 契约 + 扩展槽位）。前 7 个必填，其余全部可选。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemePackColors {
@@ -61,6 +61,58 @@ pub struct ThemePackColors {
     pub secondary: Option<String>,
     #[serde(default)]
     pub highlight: Option<String>,
+    /// 错误 / 危险态（不写则保留明暗内置基线）
+    #[serde(default)]
+    pub error: Option<String>,
+    /// AI 工作中状态灯（不写则保留明暗内置基线）
+    #[serde(default)]
+    pub ai_working: Option<String>,
+    /// AI 等你处理状态灯（不写则保留明暗内置基线）
+    #[serde(default)]
+    pub attention: Option<String>,
+    /// 文件树文件夹图标色
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// 文件树文件图标色
+    #[serde(default)]
+    pub file: Option<String>,
+    /// AI 品牌 / 排行渐变 / 默认语法 keyword 色
+    #[serde(default)]
+    pub ai: Option<String>,
+    /// 次级文本色（不写 = text 75% alpha）
+    #[serde(default)]
+    pub text_secondary: Option<String>,
+    /// 极淡强调底（不写 = accent 18% alpha）
+    #[serde(default)]
+    pub accent_subtle: Option<String>,
+    /// 较实强调底（不写 = accent 33% alpha）
+    #[serde(default)]
+    pub accent_muted: Option<String>,
+    /// 弱分隔线（不写 = line 60% alpha）
+    #[serde(default)]
+    pub border_subtle: Option<String>,
+    /// 强分隔线（不写 = line 140% alpha）
+    #[serde(default)]
+    pub border_strong: Option<String>,
+}
+
+/// 支持 `"12px"` / `"12"` 字符串或纯数字 `12` 的可选长度反序列化器。
+fn deserialize_opt_length<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrNum {
+        Str(String),
+        Num(f64),
+    }
+    Ok(
+        Option::<StringOrNum>::deserialize(deserializer)?.map(|v| match v {
+            StringOrNum::Str(s) => s,
+            StringOrNum::Num(n) => format!("{n}px"),
+        }),
+    )
 }
 
 /// 背景图构图参数。
@@ -71,15 +123,185 @@ pub struct ThemePackArt {
     pub focus_y: Option<f32>,
 }
 
-/// 氛围层旋钮。
+/// 氛围层与材质旋钮（全部可选）。
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemePackEffects {
     pub surface_opacity: Option<f32>,
     pub background_dim: Option<f32>,
     pub terminal_opacity: Option<f32>,
+    /// 通用面板/卡片基准圆角（如 `"10px"` 或 `10`），驱动 GUI 会话与主壳圆角阶梯。
+    #[serde(default, deserialize_with = "deserialize_opt_length")]
     pub surface_radius: Option<String>,
+    /// 弹窗毛玻璃快照模糊强度（如 `"12px"`，`"0px"` = 关闭毛玻璃）。
+    #[serde(default, deserialize_with = "deserialize_opt_length")]
     pub surface_blur: Option<String>,
+    /// 背景图解码期静态轻模糊半径（逻辑 px，0..24；0 = 原图清晰）。
+    #[serde(default)]
+    pub background_blur: Option<f32>,
+    /// 纱罩顶部/整体颜色（默认取 `colors.background`；不带 alpha 时自动套 `backgroundDim`）。
+    #[serde(default)]
+    pub dim_color: Option<String>,
+    /// 可选底部纱罩色：声明后自动启用自顶向下的双色氛围渐变纱罩。
+    #[serde(default)]
+    pub dim_gradient_bottom: Option<String>,
+    /// 弹窗遮罩压暗色（默认 `rgba(0, 0, 0, 0.5)`）。
+    #[serde(default)]
+    pub overlay_scrim: Option<String>,
+    /// 阴影强度倍率（0.0 = 扁平无影，1.0 = 默认，上限 1.8）。
+    #[serde(default)]
+    pub shadow_strength: Option<f32>,
+    /// 文件编辑器/预览页在带背景图时的不透明度（默认跟随 `surfaceOpacity`）。
+    #[serde(default)]
+    pub document_opacity: Option<f32>,
+}
+
+/// GUI AI 会话的强调色模式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatAccentMode {
+    /// orca 极简单色（强调色 = 正文前景，缺省兼容行为）。
+    #[default]
+    Monochrome,
+    /// 使用主题包的 `colors.accent` 驱动发送按钮、聚焦框、选中项、进度条与提问卡色带。
+    Themed,
+}
+
+/// GUI AI 会话里用户消息的排版与外观风格。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatUserStyle {
+    /// 右对齐圆角气泡（缺省，orca 原版风格）。
+    #[default]
+    Bubble,
+    /// 全宽左侧强调竖线 + 轻底卡片（冷峻机能 / 工程风）。
+    Stripe,
+    /// 全宽极轻底通栏条（清透文档阅读风）。
+    Flat,
+}
+
+/// GUI AI 会话专属样式覆盖（`theme.json` 的 `chat` 字段，全部可选）。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePackChat {
+    #[serde(default)]
+    pub accent_mode: Option<ChatAccentMode>,
+    #[serde(default)]
+    pub user_style: Option<ChatUserStyle>,
+    /// 会话主画布着色（可含 alpha）。
+    #[serde(default)]
+    pub canvas_bg: Option<String>,
+    /// 带背景图时会话画布的着色不透明度（0..1）。
+    #[serde(default)]
+    pub canvas_opacity: Option<f32>,
+    /// 带背景图时气泡 / 输入卡 / 卡片的保底不透明度（夹在 0.72..1.0）。
+    #[serde(default)]
+    pub surface_opacity: Option<f32>,
+    #[serde(default)]
+    pub user_bubble_bg: Option<String>,
+    #[serde(default)]
+    pub user_bubble_border: Option<String>,
+    #[serde(default)]
+    pub user_bubble_text: Option<String>,
+    /// 助手正文可选轻衬底（不写 = 保持透明流式无框）。
+    #[serde(default)]
+    pub assistant_surface_bg: Option<String>,
+    #[serde(default)]
+    pub assistant_surface_border: Option<String>,
+    #[serde(default)]
+    pub composer_bg: Option<String>,
+    #[serde(default)]
+    pub composer_border: Option<String>,
+    /// 输入卡获得焦点时的边框色（themed 模式下未写则自动给柔和 accent）。
+    #[serde(default)]
+    pub composer_focus_border: Option<String>,
+    /// 输入卡提醒光晕色（如跳到输入框时的呼吸光晕）。
+    #[serde(default)]
+    pub composer_glow: Option<String>,
+    #[serde(default)]
+    pub code_bg: Option<String>,
+    #[serde(default)]
+    pub code_header_bg: Option<String>,
+    #[serde(default)]
+    pub code_border: Option<String>,
+    #[serde(default)]
+    pub inline_code_bg: Option<String>,
+    #[serde(default)]
+    pub inline_code_border: Option<String>,
+    #[serde(default)]
+    pub card_bg: Option<String>,
+    #[serde(default)]
+    pub card_border: Option<String>,
+    #[serde(default)]
+    pub popover_bg: Option<String>,
+    #[serde(default)]
+    pub question_band_bg: Option<String>,
+    #[serde(default)]
+    pub question_card_border: Option<String>,
+    #[serde(default)]
+    pub link: Option<String>,
+    #[serde(default)]
+    pub selection_bg: Option<String>,
+    #[serde(default)]
+    pub search_match_bg: Option<String>,
+    #[serde(default)]
+    pub search_current_bg: Option<String>,
+    /// 额度条与上下文环常规进度色。
+    #[serde(default)]
+    pub progress_fill: Option<String>,
+    /// 几何圆角单独覆盖（px，0..28；未写时按 `effects.surfaceRadius` 自动派生）。
+    #[serde(default)]
+    pub bubble_radius: Option<f32>,
+    #[serde(default)]
+    pub composer_radius: Option<f32>,
+    #[serde(default)]
+    pub code_radius: Option<f32>,
+    #[serde(default)]
+    pub card_radius: Option<f32>,
+    #[serde(default)]
+    pub control_radius: Option<f32>,
+}
+
+/// 代码语法高亮 9 组语义色覆盖（`theme.json` 的 `syntax` 字段，全部可选）。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePackSyntax {
+    #[serde(default)]
+    pub keyword: Option<String>,
+    #[serde(default)]
+    pub string: Option<String>,
+    #[serde(default)]
+    pub number: Option<String>,
+    #[serde(default)]
+    pub function: Option<String>,
+    #[serde(default, rename = "type")]
+    pub type_name: Option<String>,
+    #[serde(default)]
+    pub property: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub operator: Option<String>,
+}
+
+/// Diff 视图配色覆盖（`theme.json` 的 `diff` 字段，全部可选）。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePackDiff {
+    #[serde(default)]
+    pub add_bg: Option<String>,
+    #[serde(default)]
+    pub add_text: Option<String>,
+    #[serde(default)]
+    pub del_bg: Option<String>,
+    #[serde(default)]
+    pub del_text: Option<String>,
+    #[serde(default)]
+    pub mod_bg: Option<String>,
+    #[serde(default)]
+    pub mod_text: Option<String>,
 }
 
 /// 作者可覆盖的 24 个 xterm 字段（全部可选）。
@@ -173,6 +395,12 @@ pub struct ThemePackDef {
     #[serde(default)]
     pub effects: ThemePackEffects,
     #[serde(default)]
+    pub chat: ThemePackChat,
+    #[serde(default)]
+    pub syntax: ThemePackSyntax,
+    #[serde(default)]
+    pub diff: ThemePackDiff,
+    #[serde(default)]
     pub terminal: ThemePackTerminal,
 }
 
@@ -218,9 +446,99 @@ pub fn parse_theme_pack(theme_id: &str, json: &str) -> Result<ThemePackDef> {
         ("accentAlt", &colors.accent_alt),
         ("secondary", &colors.secondary),
         ("highlight", &colors.highlight),
+        ("error", &colors.error),
+        ("aiWorking", &colors.ai_working),
+        ("attention", &colors.attention),
+        ("folder", &colors.folder),
+        ("file", &colors.file),
+        ("ai", &colors.ai),
+        ("textSecondary", &colors.text_secondary),
+        ("accentSubtle", &colors.accent_subtle),
+        ("accentMuted", &colors.accent_muted),
+        ("borderSubtle", &colors.border_subtle),
+        ("borderStrong", &colors.border_strong),
     ] {
         if let Some(v) = value {
             parse_color(v).with_context(|| format!("colors.{label} 不是合法色值: {v}"))?;
+        }
+    }
+
+    for (label, value) in [
+        ("dimColor", &def.effects.dim_color),
+        ("dimGradientBottom", &def.effects.dim_gradient_bottom),
+        ("overlayScrim", &def.effects.overlay_scrim),
+    ] {
+        if let Some(v) = value {
+            parse_color(v).with_context(|| format!("effects.{label} 不是合法色值: {v}"))?;
+        }
+    }
+    for (label, value) in [
+        ("surfaceRadius", &def.effects.surface_radius),
+        ("surfaceBlur", &def.effects.surface_blur),
+    ] {
+        if let Some(v) = value {
+            parse_px_length(v).with_context(|| format!("effects.{label} 不是合法像素值: {v}"))?;
+        }
+    }
+
+    for (label, value) in [
+        ("canvasBg", &def.chat.canvas_bg),
+        ("userBubbleBg", &def.chat.user_bubble_bg),
+        ("userBubbleBorder", &def.chat.user_bubble_border),
+        ("userBubbleText", &def.chat.user_bubble_text),
+        ("assistantSurfaceBg", &def.chat.assistant_surface_bg),
+        ("assistantSurfaceBorder", &def.chat.assistant_surface_border),
+        ("composerBg", &def.chat.composer_bg),
+        ("composerBorder", &def.chat.composer_border),
+        ("composerFocusBorder", &def.chat.composer_focus_border),
+        ("composerGlow", &def.chat.composer_glow),
+        ("codeBg", &def.chat.code_bg),
+        ("codeHeaderBg", &def.chat.code_header_bg),
+        ("codeBorder", &def.chat.code_border),
+        ("inlineCodeBg", &def.chat.inline_code_bg),
+        ("inlineCodeBorder", &def.chat.inline_code_border),
+        ("cardBg", &def.chat.card_bg),
+        ("cardBorder", &def.chat.card_border),
+        ("popoverBg", &def.chat.popover_bg),
+        ("questionBandBg", &def.chat.question_band_bg),
+        ("questionCardBorder", &def.chat.question_card_border),
+        ("link", &def.chat.link),
+        ("selectionBg", &def.chat.selection_bg),
+        ("searchMatchBg", &def.chat.search_match_bg),
+        ("searchCurrentBg", &def.chat.search_current_bg),
+        ("progressFill", &def.chat.progress_fill),
+    ] {
+        if let Some(v) = value {
+            parse_color(v).with_context(|| format!("chat.{label} 不是合法色值: {v}"))?;
+        }
+    }
+
+    for (label, value) in [
+        ("keyword", &def.syntax.keyword),
+        ("string", &def.syntax.string),
+        ("number", &def.syntax.number),
+        ("function", &def.syntax.function),
+        ("type", &def.syntax.type_name),
+        ("property", &def.syntax.property),
+        ("tag", &def.syntax.tag),
+        ("comment", &def.syntax.comment),
+        ("operator", &def.syntax.operator),
+    ] {
+        if let Some(v) = value {
+            parse_color(v).with_context(|| format!("syntax.{label} 不是合法色值: {v}"))?;
+        }
+    }
+
+    for (label, value) in [
+        ("addBg", &def.diff.add_bg),
+        ("addText", &def.diff.add_text),
+        ("delBg", &def.diff.del_bg),
+        ("delText", &def.diff.del_text),
+        ("modBg", &def.diff.mod_bg),
+        ("modText", &def.diff.mod_text),
+    ] {
+        if let Some(v) = value {
+            parse_color(v).with_context(|| format!("diff.{label} 不是合法色值: {v}"))?;
         }
     }
 
@@ -317,9 +635,42 @@ pub fn parse_color(input: &str) -> Result<Rgba> {
     })
 }
 
+/// 解析非负像素长度（如 `"12px"` / `"12"` / `"6.5px"`）。
+pub fn parse_px_length(input: &str) -> Result<f32> {
+    let s = input.trim();
+    let num = s
+        .strip_suffix("px")
+        .or_else(|| s.strip_suffix("PX"))
+        .unwrap_or(s)
+        .trim();
+    let value: f32 = num
+        .parse()
+        .map_err(|_| anyhow!("非法像素长度: {input}"))?;
+    if !value.is_finite() || value < 0.0 {
+        bail!("像素长度必须为非负有限数: {input}");
+    }
+    Ok(value)
+}
+
 /// 解析成 [`Hsla`]（解析失败时用 `fallback`）。
 fn color_or(input: &str, fallback: Hsla) -> Hsla {
     parse_color(input).map(Into::into).unwrap_or(fallback)
+}
+
+/// 解析可选色值。
+fn opt_color(input: &Option<String>) -> Option<Hsla> {
+    input.as_deref().and_then(|s| parse_color(s).ok().map(Into::into))
+}
+
+/// 纱罩层色值：若作者给了不透明色（`a >= 0.999`）则自动乘 `default_dim`，若自带透明度则原样使用。
+fn resolve_dim_color(raw: &str, default_dim: f32) -> Option<Hsla> {
+    let rgba = parse_color(raw).ok()?;
+    let hsla: Hsla = rgba.into();
+    if rgba.a >= 0.999 {
+        Some(with_alpha(hsla, default_dim))
+    } else {
+        Some(hsla)
+    }
 }
 
 /// 换一个 alpha（乘性，与前端 `withAlpha` 同语义）。
@@ -425,15 +776,126 @@ pub fn builtin_terminal_theme(appearance: Appearance) -> TerminalTheme {
 // ───────────────────────── 映射 ─────────────────────────
 
 /// 背景图氛围层的参数。渲染在 [`crate::background`]（`BackgroundArtElement`）——
-/// cover 缩放、focus 百分比定位、纱罩三条语义照搬原版，判据见那个模块的注释。
+/// cover 缩放、focus 百分比定位、纱罩（纯色或双色垂直渐变）与解码期静态轻模糊。
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackgroundArt {
     /// 图片绝对路径。
     pub image: PathBuf,
     /// 焦点（0..1），图片焦点落在视口的哪个位置。
     pub focus: (f32, f32),
-    /// 压在图上的底色纱罩（已含 alpha）。
+    /// 压在图上的顶部/整体纱罩色（已含 alpha）。
     pub dim: Hsla,
+    /// 可选底部纱罩色；有值时自顶（`dim`）到底（`dim_bottom`）线性渐变。
+    pub dim_bottom: Option<Hsla>,
+    /// 背景图静态模糊半径（逻辑 px，0.0 = 原图清晰）。
+    pub blur: f32,
+}
+
+/// 主题包扩展语义色（已解析为 `Hsla`，未声明项为 `None` → 宿主回落明暗基线或派生值）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ExtraPaletteColors {
+    pub error: Option<Hsla>,
+    pub ai_working: Option<Hsla>,
+    pub attention: Option<Hsla>,
+    pub folder: Option<Hsla>,
+    pub file: Option<Hsla>,
+    pub ai: Option<Hsla>,
+    pub text_secondary: Option<Hsla>,
+    pub accent_subtle: Option<Hsla>,
+    pub accent_muted: Option<Hsla>,
+    pub border_subtle: Option<Hsla>,
+    pub border_strong: Option<Hsla>,
+}
+
+/// 主题包表面几何与材质参数（已解析与钳位）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThemeSurfaceStyle {
+    /// 通用面板/卡片基准圆角（px，来自 `effects.surfaceRadius`，钳位 0..24）。`None` = 默认几何。
+    pub surface_radius: Option<f32>,
+    /// 弹窗毛玻璃模糊半径（px，来自 `effects.surfaceBlur`，钳位 0..32；`Some(0.0)` = 关闭）。
+    pub surface_blur: Option<f32>,
+    /// 阴影强度倍率（0.0..1.8，默认 1.0）。
+    pub shadow_strength: f32,
+    /// 弹窗遮罩压暗色（默认 `None` → 宿主沿用 `black 50%`）。
+    pub overlay_scrim: Option<Hsla>,
+    /// 文档页不透明度（无背景图时恒为 1.0）。
+    pub document_opacity: f32,
+}
+
+impl Default for ThemeSurfaceStyle {
+    fn default() -> Self {
+        Self {
+            surface_radius: None,
+            surface_blur: None,
+            shadow_strength: 1.0,
+            overlay_scrim: None,
+            document_opacity: 1.0,
+        }
+    }
+}
+
+/// 解析完成的 GUI AI 会话主题覆盖。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ChatThemePack {
+    pub accent_mode: ChatAccentMode,
+    pub user_style: ChatUserStyle,
+    pub canvas_bg: Option<Hsla>,
+    pub canvas_opacity: Option<f32>,
+    pub surface_opacity: Option<f32>,
+    pub user_bubble_bg: Option<Hsla>,
+    pub user_bubble_border: Option<Hsla>,
+    pub user_bubble_text: Option<Hsla>,
+    pub assistant_surface_bg: Option<Hsla>,
+    pub assistant_surface_border: Option<Hsla>,
+    pub composer_bg: Option<Hsla>,
+    pub composer_border: Option<Hsla>,
+    pub composer_focus_border: Option<Hsla>,
+    pub composer_glow: Option<Hsla>,
+    pub code_bg: Option<Hsla>,
+    pub code_header_bg: Option<Hsla>,
+    pub code_border: Option<Hsla>,
+    pub inline_code_bg: Option<Hsla>,
+    pub inline_code_border: Option<Hsla>,
+    pub card_bg: Option<Hsla>,
+    pub card_border: Option<Hsla>,
+    pub popover_bg: Option<Hsla>,
+    pub question_band_bg: Option<Hsla>,
+    pub question_card_border: Option<Hsla>,
+    pub link: Option<Hsla>,
+    pub selection_bg: Option<Hsla>,
+    pub search_match_bg: Option<Hsla>,
+    pub search_current_bg: Option<Hsla>,
+    pub progress_fill: Option<Hsla>,
+    pub bubble_radius: Option<f32>,
+    pub composer_radius: Option<f32>,
+    pub code_radius: Option<f32>,
+    pub card_radius: Option<f32>,
+    pub control_radius: Option<f32>,
+}
+
+/// 解析完成的代码语法高亮 9 组语义色覆盖。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SyntaxThemePack {
+    pub keyword: Option<Hsla>,
+    pub string: Option<Hsla>,
+    pub number: Option<Hsla>,
+    pub function: Option<Hsla>,
+    pub type_name: Option<Hsla>,
+    pub property: Option<Hsla>,
+    pub tag: Option<Hsla>,
+    pub comment: Option<Hsla>,
+    pub operator: Option<Hsla>,
+}
+
+/// 解析完成的 Diff 配色覆盖。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiffThemePack {
+    pub add_bg: Option<Hsla>,
+    pub add_text: Option<Hsla>,
+    pub del_bg: Option<Hsla>,
+    pub del_text: Option<Hsla>,
+    pub mod_bg: Option<Hsla>,
+    pub mod_text: Option<Hsla>,
 }
 
 /// 一次主题应用的产物。
@@ -447,7 +909,7 @@ pub struct AppliedThemePack {
     pub theme_id: String,
     pub name: String,
     pub appearance: Appearance,
-    /// 主题包声明的 10 个语义色**原文**（`panel` / `panelAlt` / `muted` / `line` …）。
+    /// 主题包声明的语义色**原文**（`panel` / `panelAlt` / `muted` / `line` …）。
     ///
     /// `gpui_theme` 只承载 gpui-component 认得的那套键，而 mt-app 的壳配色表
     /// （`ui.rs` 里 `bg_surface` / `bg_elevated` / `text_muted` / `border_*` 那一串）
@@ -457,6 +919,16 @@ pub struct AppliedThemePack {
     ///
     /// 要 `Hsla` 用 [`Self::color`]。
     pub colors: ThemePackColors,
+    /// 扩展语义色覆盖（`error` / `aiWorking` / `attention` / `folder` / `file` / `ai` 及派生槽）。
+    pub extra_colors: ExtraPaletteColors,
+    /// 表面圆角、阴影、毛玻璃、遮罩与文档不透明度参数。
+    pub surface_style: ThemeSurfaceStyle,
+    /// GUI AI 会话专属样式覆盖。
+    pub chat: ChatThemePack,
+    /// 代码语法高亮 9 色覆盖。
+    pub syntax: SyntaxThemePack,
+    /// Diff 配色覆盖。
+    pub diff: DiffThemePack,
     /// 递给 [`crate::TerminalElement`] / `TerminalView` 的终端配色。
     pub terminal: TerminalTheme,
     /// 递给 gpui-component 主题层的配置。
@@ -828,6 +1300,7 @@ pub fn build_theme_config(
 
 /// theme.json + 包目录 → 完整的应用产物（不改任何全局状态，可单测）。
 pub fn resolve_theme_pack(def: &ThemePackDef, dir: Option<&Path>) -> AppliedThemePack {
+    let default_dim = clamp01(def.effects.background_dim, DEFAULT_BACKGROUND_DIM);
     let background = def.image.as_deref().zip(dir).and_then(|(image, dir)| {
         let path = dir.join(image);
         // 图不在盘上就当没有背景图：否则终端被透明化、氛围层却是空的
@@ -839,19 +1312,151 @@ pub fn resolve_theme_pack(def: &ThemePackDef, dir: Option<&Path>) -> AppliedThem
             return None;
         }
         let base = color_or(&def.colors.background, Hsla::default());
+        let dim = def
+            .effects
+            .dim_color
+            .as_deref()
+            .and_then(|s| resolve_dim_color(s, default_dim))
+            .unwrap_or_else(|| with_alpha(base, default_dim));
+        let dim_bottom = def
+            .effects
+            .dim_gradient_bottom
+            .as_deref()
+            .and_then(|s| resolve_dim_color(s, default_dim));
+        let blur = def
+            .effects
+            .background_blur
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 24.0))
+            .unwrap_or(0.0);
         Some(BackgroundArt {
             image: path,
             focus: (
                 def.art.focus_x.unwrap_or(0.5).clamp(0.0, 1.0),
                 def.art.focus_y.unwrap_or(0.5).clamp(0.0, 1.0),
             ),
-            dim: with_alpha(
-                base,
-                clamp01(def.effects.background_dim, DEFAULT_BACKGROUND_DIM),
-            ),
+            dim,
+            dim_bottom,
+            blur,
         })
     });
     let with_background = background.is_some();
+    let surface_opacity = if with_background {
+        surface_opacity_of(&def.effects)
+    } else {
+        1.0
+    };
+    let document_opacity = if with_background {
+        clamp01(def.effects.document_opacity, surface_opacity)
+    } else {
+        1.0
+    };
+
+    let c = &def.colors;
+    let extra_colors = ExtraPaletteColors {
+        error: opt_color(&c.error),
+        ai_working: opt_color(&c.ai_working),
+        attention: opt_color(&c.attention),
+        folder: opt_color(&c.folder),
+        file: opt_color(&c.file),
+        ai: opt_color(&c.ai),
+        text_secondary: opt_color(&c.text_secondary),
+        accent_subtle: opt_color(&c.accent_subtle),
+        accent_muted: opt_color(&c.accent_muted),
+        border_subtle: opt_color(&c.border_subtle),
+        border_strong: opt_color(&c.border_strong),
+    };
+
+    let surface_style = ThemeSurfaceStyle {
+        surface_radius: def
+            .effects
+            .surface_radius
+            .as_deref()
+            .and_then(|s| parse_px_length(s).ok())
+            .map(|v| v.clamp(0.0, 24.0)),
+        surface_blur: def
+            .effects
+            .surface_blur
+            .as_deref()
+            .and_then(|s| parse_px_length(s).ok())
+            .map(|v| v.clamp(0.0, 32.0)),
+        shadow_strength: def
+            .effects
+            .shadow_strength
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.8))
+            .unwrap_or(1.0),
+        overlay_scrim: opt_color(&def.effects.overlay_scrim),
+        document_opacity,
+    };
+
+    let clamp_radius = |v: Option<f32>| v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 28.0));
+    let ch = &def.chat;
+    let chat = ChatThemePack {
+        accent_mode: ch.accent_mode.unwrap_or_default(),
+        user_style: ch.user_style.unwrap_or_default(),
+        canvas_bg: opt_color(&ch.canvas_bg),
+        canvas_opacity: ch
+            .canvas_opacity
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.0)),
+        surface_opacity: ch
+            .surface_opacity
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.55, 1.0)),
+        user_bubble_bg: opt_color(&ch.user_bubble_bg),
+        user_bubble_border: opt_color(&ch.user_bubble_border),
+        user_bubble_text: opt_color(&ch.user_bubble_text),
+        assistant_surface_bg: opt_color(&ch.assistant_surface_bg),
+        assistant_surface_border: opt_color(&ch.assistant_surface_border),
+        composer_bg: opt_color(&ch.composer_bg),
+        composer_border: opt_color(&ch.composer_border),
+        composer_focus_border: opt_color(&ch.composer_focus_border),
+        composer_glow: opt_color(&ch.composer_glow),
+        code_bg: opt_color(&ch.code_bg),
+        code_header_bg: opt_color(&ch.code_header_bg),
+        code_border: opt_color(&ch.code_border),
+        inline_code_bg: opt_color(&ch.inline_code_bg),
+        inline_code_border: opt_color(&ch.inline_code_border),
+        card_bg: opt_color(&ch.card_bg),
+        card_border: opt_color(&ch.card_border),
+        popover_bg: opt_color(&ch.popover_bg),
+        question_band_bg: opt_color(&ch.question_band_bg),
+        question_card_border: opt_color(&ch.question_card_border),
+        link: opt_color(&ch.link),
+        selection_bg: opt_color(&ch.selection_bg),
+        search_match_bg: opt_color(&ch.search_match_bg),
+        search_current_bg: opt_color(&ch.search_current_bg),
+        progress_fill: opt_color(&ch.progress_fill),
+        bubble_radius: clamp_radius(ch.bubble_radius),
+        composer_radius: clamp_radius(ch.composer_radius),
+        code_radius: clamp_radius(ch.code_radius),
+        card_radius: clamp_radius(ch.card_radius),
+        control_radius: clamp_radius(ch.control_radius),
+    };
+
+    let syn = &def.syntax;
+    let syntax = SyntaxThemePack {
+        keyword: opt_color(&syn.keyword),
+        string: opt_color(&syn.string),
+        number: opt_color(&syn.number),
+        function: opt_color(&syn.function),
+        type_name: opt_color(&syn.type_name),
+        property: opt_color(&syn.property),
+        tag: opt_color(&syn.tag),
+        comment: opt_color(&syn.comment),
+        operator: opt_color(&syn.operator),
+    };
+
+    let df = &def.diff;
+    let diff = DiffThemePack {
+        add_bg: opt_color(&df.add_bg),
+        add_text: opt_color(&df.add_text),
+        del_bg: opt_color(&df.del_bg),
+        del_text: opt_color(&df.del_text),
+        mod_bg: opt_color(&df.mod_bg),
+        mod_text: opt_color(&df.mod_text),
+    };
 
     AppliedThemePack {
         // 身份取目录名（`themes/<theme_id>/`），theme.json 的 `id` 只是包作者
@@ -863,14 +1468,15 @@ pub fn resolve_theme_pack(def: &ThemePackDef, dir: Option<&Path>) -> AppliedThem
         name: def.name.clone(),
         appearance: def.appearance,
         colors: def.colors.clone(),
+        extra_colors,
+        surface_style,
+        chat,
+        syntax,
+        diff,
         terminal: to_terminal_theme(def, with_background),
         gpui_theme: to_gpui_theme_config(def, with_background),
         background,
-        surface_opacity: if with_background {
-            surface_opacity_of(&def.effects)
-        } else {
-            1.0
-        },
+        surface_opacity,
     }
 }
 
@@ -1432,5 +2038,111 @@ mod tests {
         assert!((applied.surface_opacity - 0.5).abs() < 0.01);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 扩展字段_chat_syntax_diff_effects_解析与钳位() {
+        let json = minimal_json(
+            r##",
+              "image": "bg.png",
+              "effects": {
+                "surfaceOpacity": 0.8,
+                "backgroundDim": 0.3,
+                "surfaceRadius": "14px",
+                "surfaceBlur": 0,
+                "backgroundBlur": 3.5,
+                "dimColor": "#112233",
+                "dimGradientBottom": "rgba(10, 20, 40, 0.6)",
+                "overlayScrim": "rgba(5, 8, 16, 0.55)",
+                "shadowStrength": 1.4,
+                "documentOpacity": 0.9
+              },
+              "chat": {
+                "accentMode": "themed",
+                "userStyle": "stripe",
+                "canvasBg": "#141824",
+                "canvasOpacity": 0.45,
+                "surfaceOpacity": 0.5,
+                "userBubbleBg": "#1c2436",
+                "userBubbleBorder": "#4080ff",
+                "composerBg": "#161d2c",
+                "composerFocusBorder": "#66aaff",
+                "composerGlow": "#88ccff",
+                "codeBg": "#0c1018",
+                "searchMatchBg": "rgba(255, 200, 80, 0.45)",
+                "bubbleRadius": 16,
+                "composerRadius": 18,
+                "codeRadius": 8,
+                "cardRadius": 10,
+                "controlRadius": 6
+              },
+              "syntax": {
+                "keyword": "#ff79c6",
+                "string": "#50fa7b",
+                "type": "#8be9fd"
+              },
+              "diff": {
+                "addText": "#50fa7b",
+                "delText": "#ff5555",
+                "modBg": "rgba(100, 160, 255, 0.2)"
+              }
+            "##,
+        );
+        let def = parse_theme_pack("t", &json).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "mt-ui-ext-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bg.png"), b"img").unwrap();
+
+        let applied = resolve_theme_pack(&def, Some(&dir));
+        assert_eq!(applied.surface_style.surface_radius, Some(14.0));
+        assert_eq!(applied.surface_style.surface_blur, Some(0.0));
+        assert!((applied.surface_style.shadow_strength - 1.4).abs() < 0.01);
+        assert!((applied.surface_style.document_opacity - 0.9).abs() < 0.01);
+        assert!(applied.surface_style.overlay_scrim.is_some());
+
+        let art = applied.background.as_ref().unwrap();
+        assert!((art.blur - 3.5).abs() < 0.01);
+        // dimColor 无 alpha → 乘 backgroundDim(0.3)
+        assert!((art.dim.a - 0.3).abs() < 0.01);
+        // dimGradientBottom 自带 alpha(0.6) → 保留 0.6
+        let bottom = art.dim_bottom.expect("应解析出底部渐变纱罩色");
+        assert!((bottom.a - 0.6).abs() < 0.01);
+
+        assert_eq!(applied.chat.accent_mode, ChatAccentMode::Themed);
+        assert_eq!(applied.chat.user_style, ChatUserStyle::Stripe);
+        // chat.surfaceOpacity 保底钳位到 0.55 防止透明过度读不清
+        assert_eq!(applied.chat.surface_opacity, Some(0.55));
+        assert_eq!(applied.chat.canvas_opacity, Some(0.45));
+        assert_eq!(applied.chat.bubble_radius, Some(16.0));
+        assert_eq!(applied.chat.composer_radius, Some(18.0));
+        assert!(applied.chat.composer_focus_border.is_some());
+        assert!(applied.chat.composer_glow.is_some());
+        assert!(applied.syntax.keyword.is_some());
+        assert!(applied.syntax.type_name.is_some());
+        assert!(applied.diff.add_text.is_some());
+        assert!(applied.diff.mod_bg.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 扩展字段里的坏色值与坏长度在校验阶段被拦下() {
+        let bad_chat = minimal_json(r#", "chat": { "userBubbleBg": "not-a-color" }"#);
+        let err = parse_theme_pack("t", &bad_chat).unwrap_err().to_string();
+        assert!(err.contains("chat.userBubbleBg"), "实际: {err}");
+
+        let bad_syntax = minimal_json(r#", "syntax": { "type": "rebeccapurple" }"#);
+        let err = parse_theme_pack("t", &bad_syntax).unwrap_err().to_string();
+        assert!(err.contains("syntax.type"), "实际: {err}");
+
+        let bad_radius = minimal_json(r#", "effects": { "surfaceRadius": "-5px" }"#);
+        let err = parse_theme_pack("t", &bad_radius).unwrap_err().to_string();
+        assert!(err.contains("effects.surfaceRadius"), "实际: {err}");
     }
 }

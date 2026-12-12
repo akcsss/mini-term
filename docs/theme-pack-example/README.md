@@ -34,9 +34,12 @@
 | `image` | string | 否 | 背景图文件名（仅文件名，不能带路径分隔符或 `..`）。留空或不写 = 纯配色皮肤 |
 | `colors` | object | 是 | 十个语义色，见下 |
 | `art` | object | 否 | 背景图构图，见下 |
-| `effects` | object | 否 | 氛围层旋钮，见下 |
+| `effects` | object | 否 | 氛围层、圆角、阴影与模糊旋钮，见下 |
+| `chat` | object | 否 | 原生 GUI AI 会话专属样式（消息风格、强调模式、气泡/输入卡/代码块/交互卡配色与圆角），见下 |
+| `syntax` | object | 否 | 代码语法高亮 9 组语义色（文件预览与 GUI 会话代码块共用），见下 |
+| `diff` | object | 否 | Diff 增删改配色（Git Diff 与 GUI 会话行内 Diff 共用），见下 |
 | `terminal` | object | 否 | xterm 配色覆盖，见下 |
-| `tokens` | object | 否 | 直接覆盖 CSS 变量的逃生舱，见下 |
+| `tokens` | object | 否 | 旧版 Web 逃生舱（GPUI 版不消费，保留仅为前向/工具兼容） |
 
 ### colors（必需）
 
@@ -55,6 +58,9 @@
 | `accentAlt` | 否 | `--color-warning` |
 | `secondary` | 否 | `--color-info` |
 | `highlight` | 否 | `--color-success` |
+| `error` / `aiWorking` / `attention` | 否 | 状态灯错误 / 工作中 / 待处理色（未写走明暗基线） |
+| `folder` / `file` / `ai` | 否 | 文件树图标与 AI 语义色 |
+| `textSecondary` / `accentSubtle` / `accentMuted` / `borderSubtle` / `borderStrong` | 否 | 派生文本 / 强调底 / 分隔线显式覆写 |
 
 十个色同时还会各自映射一份 `--mt-theme-color-*` 旋钮变量，供 `theme.css` 引用。
 
@@ -74,10 +80,37 @@
 | `surfaceOpacity` | number 0–1 | `0.72` | 面板表面不透明度，**仅带背景图时生效** |
 | `backgroundDim` | number 0–1 | `0.35` | 背景图上的压暗层浓度（用皮肤底色调，浅色皮肤自动变成浅纱罩） |
 | `terminalOpacity` | number 0–1 | `0.6` | 终端区着色层不透明度，**仅带背景图时生效** |
-| `surfaceRadius` | string | `"10px"` | 写进 `--mt-theme-surface-radius`，给 `theme.css` 用 |
-| `surfaceBlur` | string | `"12px"` | 写进 `--mt-theme-surface-blur`，同上 |
+| `surfaceRadius` | string \| number | `"10px"` | 面板 / 按钮 / 页签 / 会话卡片基准圆角（`0px`–`24px`，如 `"4px"` 硬朗直角、`"14px"` 柔和圆润） |
+| `surfaceBlur` | string \| number | `"12px"` | 弹窗毛玻璃模糊强度（`0px` 关闭，最大 `32px`） |
+| `backgroundBlur` | number | `0` | 背景图解码期静态轻模糊半径（`0`–`24`，零每帧开销，改善壁纸下正文可读性） |
+| `dimColor` | string | `colors.background` | 顶部/整体纱罩色（不带 alpha 时自动乘 `backgroundDim`） |
+| `dimGradientBottom` | string | 无 | 声明后开启自顶向下的双色氛围渐变纱罩 |
+| `overlayScrim` | string | `rgba(0,0,0,0.5)` | 弹窗遮罩压暗色 |
+| `shadowStrength` | number | `1.0` | 阴影强度倍率（`0` 扁平无影 ~ `1.8` 强浮层） |
+| `documentOpacity` | number | 同 `surfaceOpacity` | 带背景图时文档预览/编辑器页不透明度 |
 
-后两个是字符串旋钮，`theme.css` 里能当值引用，所以和 `tokens` 走同一道外链闸（不许指向包外）。
+### chat（可选，原生 GUI AI 会话专属样式）
+
+全部字段可选，未声明时保持 orca 单色极简默认表现：
+
+| 键 | 类型 | 默认 | 说明 |
+|----|------|------|------|
+| `accentMode` | `"monochrome"` \| `"themed"` | `"monochrome"` | `"themed"` 用主题 `accent` 着色发送钮、聚焦框、提问卡色带与进度条 |
+| `userStyle` | `"bubble"` \| `"stripe"` \| `"flat"` | `"bubble"` | 用户消息形态：右对齐气泡 / 全宽左竖线卡片 / 全宽通栏轻底条 |
+| `canvasBg` / `canvasOpacity` | color / 0–1 | 不叠加（复用终端区单层底色） | 可选的会话画布附加氛围层（⚠️ 带图时工作区已铺 `terminalOpacity`，留空最通透） |
+| `surfaceOpacity` | 0.55–1 | `0.82–0.86` | 带图时气泡 / 输入卡 / 代码块 / 交互卡统一保底不透明度 |
+| `userBubbleBg` / `userBubbleBorder` / `userBubbleText` | color | 推导 | 用户消息底色、边框与文字色 |
+| `assistantSurfaceBg` / `assistantSurfaceBorder` | color | 无 | 可选助手正文轻衬底与边框（不写则透明流式无框） |
+| `composerBg` / `composerBorder` / `composerFocusBorder` / `composerGlow` | color | 推导 | 输入卡底、常态边、聚焦高亮边与提醒光晕色 |
+| `codeBg` / `codeHeaderBg` / `codeBorder` / `inlineCodeBg` / `inlineCodeBorder` | color | 推导 | 会话代码块与行内代码底色和边框 |
+| `cardBg` / `cardBorder` / `popoverBg` / `questionBandBg` / `questionCardBorder` | color | 推导 | 审批 / 提问 / 排队 / 汇总卡与弹层配色 |
+| `link` / `selectionBg` / `searchMatchBg` / `searchCurrentBg` / `progressFill` | color | 推导 | 链接、选区、会话内查找高亮与额度/上下文进度色 |
+| `bubbleRadius` / `composerRadius` / `codeRadius` / `cardRadius` / `controlRadius` | number (px) | 按 `surfaceRadius` 派生 | 各类容器圆角独立覆写（`0`–`28`） |
+
+### syntax 与 diff（可选）
+
+- `syntax`：`keyword` `string` `number` `function` `type` `property` `tag` `comment` `operator` 九组代码高亮色（自动过 WCAG 对比度兜底）。
+- `diff`：`addBg` `addText` `delBg` `delText` `modBg` `modText` 六项增删改色。
 
 ### terminal（可选）
 

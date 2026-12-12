@@ -144,9 +144,11 @@ git clone --depth 1 https://github.com/dreamlonglll/mini-term.git
 |---|---|
 | 终端透明度 | `effects.terminalOpacity`（0–1，越小越透） |
 | 侧栏 / 面板透明度 | `effects.surfaceOpacity` |
-| 背景图压暗程度 | `effects.backgroundDim`（越大越暗；纱罩取皮肤底色，浅色皮肤里是白纱，越大越淡） |
+| 背景图压暗与渐变纱罩 | `effects.backgroundDim` / `effects.dimColor` / `effects.dimGradientBottom` |
+| 背景图柔化与圆角/阴影质感 | `effects.backgroundBlur`（0–24）/ `effects.surfaceRadius` / `effects.surfaceBlur` / `effects.shadowStrength` |
 | 人物在视口里的位置 | `art.focusX` / `art.focusY`（0–1） |
-| 配色 | `colors` 十个语义色、`terminal` 的 ANSI 配色 |
+| GUI AI 会话风格与配色 | `chat.accentMode`（`themed`/`monochrome`）/ `chat.userStyle`（`bubble`/`stripe`/`flat`）/ `chat.userBubbleBg` / `chat.composerFocusBorder` 等 |
+| 配色 / 代码高亮 / Diff | `colors` 语义色、`syntax` 9 色、`diff` 增删改色、`terminal` ANSI 配色 |
 
 字段的完整含义见 [`docs/theme-pack-example/README.md`](../docs/theme-pack-example/README.md)。
 
@@ -154,7 +156,7 @@ git clone --depth 1 https://github.com/dreamlonglll/mini-term.git
 
 ## 几件值得知道的事
 
-**包里没有 `theme.css`，这是故意的。** `theme.css` 与 `tokens` 是 Tauri + WebView 时代的机制，靠浏览器 CSS 引擎生效。GPUI 原生版没有 CSS 引擎，这两项**已无任何消费方** —— 写了不报错，但一行也不会生效。现在真正生效的是 `theme.json` 里的 `colors` / `appearance` / `image` / `art` / `effects` / `terminal`。
+**包里没有 `theme.css`，这是故意的。** `theme.css` 与 `tokens` 是 Tauri + WebView 时代的机制，靠浏览器 CSS 引擎生效。GPUI 原生版没有 CSS 引擎，这两项**已无任何消费方** —— 写了不报错，但一行也不会生效。现在真正生效的是 `theme.json` 里的 `colors` / `appearance` / `image` / `art` / `effects` / `chat` / `syntax` / `diff` / `terminal`。
 
 **`manifest.json` 与换行。** 有 manifest 时导入会逐文件核对 `bytes` + `sha256`，防包在下载途中损坏。Blue Hour 与 Morning Mist 只登记二进制的背景图；后来加入的八份把 `theme.json` 与 `README.md` 也登记了。Git 在签出时可能按平台改写文本换行（`core.autocrlf`），字节数与哈希会跟着变，所以仓库根的 `.gitattributes` 让 `theme/` 各皮肤目录里的文件一律按二进制原样存取 —— clone 下来的文件夹和 zip 都与登记的一致。自己做皮肤时仍建议只登记二进制文件：文本损坏本来也会在 JSON 解析阶段直接报错。
 
