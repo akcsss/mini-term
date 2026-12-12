@@ -247,6 +247,11 @@ impl ImageLightbox {
     }
 
     /// 画廊翻到另一张:换图、回到适应窗口。
+    ///
+    /// `window` 是查看器所在的窗口:宿主在事件回调(窗口更新)里调,那时窗口被借出了,
+    /// `drop_image(.., None)` 摘不到它图集里上一张的像素格贴图(放大到像素格档每翻一页漏一张)。
+    /// 本实体随后 notify、下一帧重画,不会再画到被摘的那张。
+    #[allow(clippy::too_many_arguments)]
     pub fn replace_image(
         &mut self,
         image: Arc<gpui::RenderImage>,
@@ -254,10 +259,11 @@ impl ImageLightbox {
         pixelate: bool,
         index: usize,
         actions: Option<LightboxActions>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(tile) = self.pixel_tiles.release_all() {
-            cx.drop_image(tile, None);
+            cx.drop_image(tile, Some(window));
         }
         self.image = Some(image);
         self.status = None;
@@ -281,10 +287,12 @@ impl ImageLightbox {
         status: SharedString,
         index: usize,
         actions: Option<LightboxActions>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // `window` 的理由同 [`Self::replace_image`]
         if let Some(tile) = self.pixel_tiles.release_all() {
-            cx.drop_image(tile, None);
+            cx.drop_image(tile, Some(window));
         }
         self.image = None;
         self.status = Some(status);

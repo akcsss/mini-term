@@ -21,9 +21,9 @@ use std::time::Duration;
 use chrono::TimeZone as _;
 use gpui::{
     AnyElement, App, ClipboardItem, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, StyledImage as _, Window, div, img, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px, relative, rems,
+    MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    relative, rems,
 };
 use mt_app_core::agent_session::{
     AGENT_PASTE_FILE_PREFIX, AGENT_PASTE_FOLDER, CompactionSizes, MessageAttachment,
@@ -1249,7 +1249,12 @@ fn render_sent_attachments(
                         .cursor_pointer()
                         .wave_rounded(px(6.0))
                         .tip(label)
-                        .child(img(path_buf).size_full().object_fit(ObjectFit::Cover))
+                        // 只解 80×80 那么大（`ChatImageTile`），不按原图整张常驻
+                        .child(super::chat_images::ChatImageTile::new(
+                            view.clone(),
+                            &path_buf,
+                            gpui::size(px(80.0), px(80.0)),
+                        ))
                         .on_click(move |_, window, cx| {
                             let gallery = gallery.clone();
                             view.update(cx, |this, cx| {

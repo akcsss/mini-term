@@ -92,6 +92,7 @@ mod b9_queue_tests;
 #[cfg(test)]
 mod b9_skills_tests;
 mod chained_scroll;
+mod chat_image_cache;
 mod chat_images;
 mod code_block;
 mod composer;
@@ -411,6 +412,10 @@ pub struct AgentSessionView {
     _media_sub: Option<Subscription>,
     media_items: Vec<chat_images::MediaItem>,
     pending_media_nav: Option<usize>,
+    /// 查看器里正看着的原图：翻走 / 查看器实体释放时放（见 `chat_image_cache`）。
+    media_full: chat_image_cache::FullHolds,
+    /// 时间线里画过的图（按显示框缩过的那份）：视图释放时放（见 `chat_image_cache`）。
+    chat_images: Rc<chat_image_cache::ViewImages>,
     // M5：历史分页、NEW 分隔线、文件路径校验缓存、回到此处弹窗、会话内查找
     older_loading: bool,
     older_spinner_visible: bool,
@@ -749,6 +754,8 @@ impl AgentSessionView {
             _media_sub: None,
             media_items: Vec::new(),
             pending_media_nav: None,
+            media_full: chat_image_cache::FullHolds::default(),
+            chat_images: Rc::new(chat_image_cache::ViewImages::default()),
             older_loading: false,
             older_spinner_visible: false,
             older_spinner_task: None,
@@ -780,6 +787,13 @@ impl AgentSessionView {
             aux: aux_ui::AuxUi::default(),
             _subs: subs,
         };
+        // 关标签（视图释放）时把它画过的图放掉：gpui 的资源缓存与图集纹理不自动淘汰，
+        // 不放就一直留到进程退出（理由与放的时机见 `chat_image_cache` 模块注释）
+        cx.on_release(|this: &mut Self, cx: &mut App| {
+            this.chat_images.release_all(cx, None);
+            this.media_full.release_all(cx, None);
+        })
+        .detach();
         if let Some(st) = initial_state.as_ref() {
             view.schedule_file_path_verification(st, cx);
         }

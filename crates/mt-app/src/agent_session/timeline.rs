@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Entity, FontWeight, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px, relative,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::diff::DiffState;
@@ -2428,7 +2428,15 @@ fn render_task_list_member(
 }
 
 /// 运行头下直接显示 agent 看过的图片（orca `nativeChatToolRunViewedImages`）：缩略图点开原文件。
-fn render_viewed_images(key: &str, paths: &[String], cwd: &Path, tokens: ChatTokens) -> AnyElement {
+/// 缩略图只解 96×72 那么大（[`super::chat_images::ChatImageTile`]）——E2E 会话动辄上百张截图，
+/// 按原图解会整张常驻。
+fn render_viewed_images(
+    key: &str,
+    paths: &[String],
+    cwd: &Path,
+    tokens: ChatTokens,
+    view: &Entity<AgentSessionView>,
+) -> AnyElement {
     div()
         .mt(px(4.0))
         .flex()
@@ -2449,7 +2457,11 @@ fn render_viewed_images(key: &str, paths: &[String], cwd: &Path, tokens: ChatTok
                 .cursor_pointer()
                 .wave_rounded(px(8.0))
                 .tip(raw.clone())
-                .child(img(abs).w_full().h_full().object_fit(ObjectFit::Cover))
+                .child(super::chat_images::ChatImageTile::new(
+                    view.clone(),
+                    &abs,
+                    gpui::size(px(96.0), px(72.0)),
+                ))
                 .on_click(move |_, window, cx| {
                     let store = crate::store::AppStore::global(cx);
                     crate::workbench_area::open_active_file(
@@ -2646,7 +2658,7 @@ fn render_work_log(
             .flex_col()
             .child(header)
             .when(!viewed_images.is_empty(), |el| {
-                el.child(render_viewed_images(key, viewed_images, cwd, tokens))
+                el.child(render_viewed_images(key, viewed_images, cwd, tokens, &view))
             })
             .when(is_open, |el| {
                 el.child(
