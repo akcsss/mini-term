@@ -711,6 +711,62 @@ fn agy_real_rewind_starts_fresh_context() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// agy 多步工具回合结束后，上下文用量应保持 `usage_update.used`，不被 `session/prompt` 回包里
+/// 整回合累计的 `inputTokens + cachedReadTokens` 覆盖放大。
+#[test]
+#[ignore = "调用本机真实 agy（联网、花 token）"]
+fn agy_real_multi_step_turn_context_usage_not_inflated_by_turn_totals() {
+    let dir = make_repo("agy-multi-step-usage", &[("note.txt", "probe-alpha-42\n")]);
+    runtime().block_on(async {
+        let mgr = open_manager();
+        let id = create(
+            &mgr,
+            AgentDriverKind::AgyAcp,
+            &dir,
+            None,
+            PermissionMode::Auto,
+        );
+        let (snap, denied) = send_and_wait(
+            &mgr,
+            &id,
+            "Read note.txt in this repository using your file reading tool, then reply with ONLY its exact contents.",
+            1,
+        )
+        .await;
+        assert!(denied.is_empty(), "Auto 模式不应出现待审批: {denied:?}");
+        let turn = snap.turns.last().unwrap();
+        assert_eq!(turn.status, TurnStatus::Completed);
+        let has_tool = turn
+            .items
+            .iter()
+            .any(|it| matches!(it, TimelineItem::ToolCall { .. }));
+        assert!(has_tool, "应至少触发一次工具调用（产生多步 LLM 请求）");
+
+        let used = snap
+            .usage
+            .context_used_tokens
+            .expect("回合结束后应有 context_used_tokens");
+        let window = snap
+            .usage
+            .context_window_tokens
+            .expect("回合结束后应有 context_window_tokens");
+        let turn_input_total = snap.usage.input_tokens + snap.usage.cache_read_tokens;
+        eprintln!(
+            "[agy real e2e] used={used} window={window} turn_input={} turn_cache_read={} turn_output={} turn_input_total={turn_input_total}",
+            snap.usage.input_tokens, snap.usage.cache_read_tokens, snap.usage.output_tokens,
+        );
+        assert!(used > 0 && window > 0);
+        assert!(
+            turn_input_total > used,
+            "多步回合累计输入({turn_input_total})应明显大于单步上下文占用({used})，且上下文占用不应被回包累计值覆盖"
+        );
+
+        mgr.close_tab(&id);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// 关闭运行中的 Codex 页签：先 `turn/interrupt` 再退订。共享 app-server 里只退订的话，
 /// 回合（连同正在跑的命令）会在后台跑完、照样写盘。
 #[test]

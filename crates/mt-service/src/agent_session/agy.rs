@@ -156,10 +156,9 @@ impl AcpSessionStreamState {
         self.settle_compact_turn()
     }
 
-    /// 回合收尾：回合结果里的 usage 要不要当 stale，以及压缩还没收尾时的收尾事件。
-    /// `/compact` 回合结果里的 usage 是压缩调用（带说明时再加上回复）的总量，不是压缩后的上下文。
-    fn finish_turn_compaction(&mut self, completed: bool) -> (bool, Vec<DriverEvent>) {
-        let stale_usage = self.compact_turn || self.compacting;
+    /// 回合收尾：压缩还没收尾时的收尾事件（`session/prompt` 回包的 `usage` 始终是整回合累计消耗，
+    /// 由 `parse_acp_prompt_result_usage` 只记 token 统计、绝不覆盖上下文占用）。
+    fn finish_turn_compaction(&mut self, completed: bool) -> Vec<DriverEvent> {
         let events = if completed && self.compact_turn && !self.compaction_settled {
             self.settle_compact_turn()
         } else if self.compacting {
@@ -178,7 +177,7 @@ impl AcpSessionStreamState {
         };
         self.compacting = false;
         self.compaction_settled = true;
-        (stale_usage, events)
+        events
     }
 
     fn next_thinking_id(&mut self) -> String {
@@ -1072,10 +1071,10 @@ impl AgyAcpPool {
                         "cancelled" | "canceled" => TurnOutcome::Interrupted,
                         _ => TurnOutcome::Completed,
                     };
-                    let (stale_usage, compaction_events) =
+                    let compaction_events =
                         finish_compaction(outcome == TurnOutcome::Completed);
                     if let Some(usage) = val.get("usage") {
-                        for ev in parse_acp_usage_events(usage, stale_usage) {
+                        for ev in parse_acp_prompt_result_usage(usage) {
                             proc_bg.emit_to(&sid_bg, ev);
                         }
                     }
@@ -1094,7 +1093,7 @@ impl AgyAcpPool {
                     );
                 }
                 Ok(Err(err)) => {
-                    for ev in finish_compaction(false).1 {
+                    for ev in finish_compaction(false) {
                         proc_bg.emit_to(&sid_bg, ev);
                     }
                     let msg = format!("{err:#}");
@@ -1123,7 +1122,7 @@ impl AgyAcpPool {
                     );
                 }
                 Err(_) => {
-                    for ev in finish_compaction(false).1 {
+                    for ev in finish_compaction(false) {
                         proc_bg.emit_to(&sid_bg, ev);
                     }
                     proc_bg.emit_to(
@@ -2752,7 +2751,7 @@ fn parse_acp_session_update(
         }
         "usage_update" | "token_usage" | "usage" => {
             let usage_obj = update.get("usage").unwrap_or(update);
-            parse_acp_usage_events(usage_obj, stream.compacting)
+            parse_acp_usage_update(usage_obj, stream.compacting)
         }
         _ => Vec::new(),
     }
@@ -2775,9 +2774,7 @@ fn acp_compaction_done_events() -> Vec<DriverEvent> {
     ]
 }
 
-/// D7：从 ACP `usage` 载荷中提取 token 统计与上下文窗口估算（对齐 orca `acpWindowUsage` +
-/// `ANTIGRAVITY_ACP_DIALECT.compactionUsageIsStale`：压缩期间丢弃 stale `used`，只保留有效窗口）。
-fn parse_acp_usage_events(usage: &Value, compacting: bool) -> Vec<DriverEvent> {
+fn extract_acp_token_counts(usage: &Value) -> (Option<u64>, Option<u64>, Option<u64>) {
     let input_tokens = usage
         .get("inputTokens")
         .or_else(|| usage.get("input_tokens"))
@@ -2791,24 +2788,33 @@ fn parse_acp_usage_events(usage: &Value, compacting: bool) -> Vec<DriverEvent> {
         .or_else(|| usage.get("cacheReadTokens"))
         .or_else(|| usage.get("cache_read_tokens"))
         .and_then(Value::as_u64);
+    (input_tokens, output_tokens, cache_read_tokens)
+}
+
+fn extract_acp_context_window(usage: &Value) -> Option<u64> {
+    usage
+        .get("contextWindow")
+        .or_else(|| usage.get("maxContextTokens"))
+        .or_else(|| usage.get("modelContextWindow"))
+        .or_else(|| usage.get("size"))
+        .and_then(Value::as_u64)
+        .filter(|&w| w > 0)
+}
+
+/// D7：从 ACP `session/update`（`usage_update`）提取当前上下文窗口占用（对齐 orca
+/// `acpWindowUsage` + `ANTIGRAVITY_ACP_DIALECT.compactionUsageIsStale`：压缩期间丢弃 stale `used`，
+/// 只保留有效窗口）。绝不回退到 `inputTokens + cachedReadTokens` 拼接上下文占用，避免把累计计费
+/// token 当成窗口占用。
+fn parse_acp_usage_update(usage: &Value, compacting: bool) -> Vec<DriverEvent> {
+    let (input_tokens, output_tokens, cache_read_tokens) = extract_acp_token_counts(usage);
     let context_used_tokens = usage
         .get("contextTokens")
         .or_else(|| usage.get("contextUsedTokens"))
         .or_else(|| usage.get("totalContextTokens"))
         .or_else(|| usage.get("used"))
         .and_then(Value::as_u64)
-        .filter(|&n| n > 0)
-        .or_else(|| {
-            let sum = input_tokens.unwrap_or(0) + cache_read_tokens.unwrap_or(0);
-            (sum > 0).then_some(sum)
-        });
-    let context_window_tokens = usage
-        .get("contextWindow")
-        .or_else(|| usage.get("maxContextTokens"))
-        .or_else(|| usage.get("modelContextWindow"))
-        .or_else(|| usage.get("size"))
-        .and_then(Value::as_u64)
-        .filter(|&w| w > 0);
+        .filter(|&n| n > 0);
+    let context_window_tokens = extract_acp_context_window(usage);
 
     let mut out = Vec::new();
     if input_tokens.is_some() || output_tokens.is_some() || cache_read_tokens.is_some() {
@@ -2836,6 +2842,35 @@ fn parse_acp_usage_events(usage: &Value, compacting: bool) -> Vec<DriverEvent> {
             },
         ));
     } else if let Some(window_tokens) = context_window_tokens {
+        out.push(DriverEvent::ContextUsageUpdated(
+            ContextUsageUpdate::WindowOnly { window_tokens },
+        ));
+    }
+    out
+}
+
+/// 从 ACP `session/prompt` 回包（`PromptResponse.usage`）提取本回合累计 token 统计。
+///
+/// 实测 `agy 1.5.30` 的 `PromptResponse.usage`（与 Claude `result.usage` 同口径）是整回合所有
+/// LLM 调用的累计和（多步工具调用后 `inputTokens + cachedReadTokens` 会按步骤数成倍放大），
+/// 只更新 token 统计与可选的窗口上限（`WindowOnly`），绝不覆写 `usage_update` 报出的当前上下文占用。
+fn parse_acp_prompt_result_usage(usage: &Value) -> Vec<DriverEvent> {
+    let (input_tokens, output_tokens, cache_read_tokens) = extract_acp_token_counts(usage);
+    let context_window_tokens = extract_acp_context_window(usage);
+
+    let mut out = Vec::new();
+    if input_tokens.is_some() || output_tokens.is_some() || cache_read_tokens.is_some() {
+        out.push(DriverEvent::UsageUpdated {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            turn_cost_usd: None,
+            total_cost_usd: None,
+            context_used_tokens: None,
+            context_window_tokens: None,
+        });
+    }
+    if let Some(window_tokens) = context_window_tokens {
         out.push(DriverEvent::ContextUsageUpdated(
             ContextUsageUpdate::WindowOnly { window_tokens },
         ));
@@ -3185,8 +3220,7 @@ mod tests {
                 }
             )]
         );
-        let (stale_usage, end) = st.finish_turn_compaction(true);
-        assert!(stale_usage, "压缩回合结果里的 usage 不是压缩后的上下文");
+        let end = st.finish_turn_compaction(true);
         assert_eq!(
             end.first(),
             Some(&DriverEvent::Compacting { active: false })
@@ -3227,8 +3261,7 @@ mod tests {
                 }
             )]
         ));
-        let (stale_usage, end) = st.finish_turn_compaction(true);
-        assert!(stale_usage);
+        let end = st.finish_turn_compaction(true);
         assert!(end.is_empty(), "{end:?}");
     }
 
@@ -3247,11 +3280,11 @@ mod tests {
             e,
             DriverEvent::StructuredNotice { text, .. } if text == "too few messages"
         )));
-        assert!(st.finish_turn_compaction(true).1.is_empty());
+        assert!(st.finish_turn_compaction(true).is_empty());
 
         st.reset_turn();
         st.begin_compact_turn();
-        let (_, end) = st.finish_turn_compaction(false);
+        let end = st.finish_turn_compaction(false);
         assert_eq!(end, vec![DriverEvent::Compacting { active: false }]);
     }
 
@@ -3280,7 +3313,97 @@ mod tests {
             &mut st,
         );
         assert!(notice_kinds(&reply).is_empty());
-        assert_eq!(st.finish_turn_compaction(true), (false, Vec::new()));
+        assert!(st.finish_turn_compaction(true).is_empty());
+    }
+
+    /// `session/prompt` 回包的 `usage` 是整回合累计消耗（实测 `agy 1.5.30` 多步回合会成倍放大）：
+    /// 只发 `UsageUpdated`（及可选的 `WindowOnly`），绝不发 `ContextUsageUpdate::Estimate`。
+    #[test]
+    fn agy_prompt_result_usage_does_not_overwrite_context_used_tokens() {
+        let events = parse_acp_prompt_result_usage(&json!({
+            "inputTokens": 16_936,
+            "outputTokens": 191,
+            "cachedReadTokens": 12_332,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 137,
+            "totalTokens": 29_459,
+        }));
+        assert_eq!(
+            events,
+            vec![DriverEvent::UsageUpdated {
+                input_tokens: Some(16_936),
+                output_tokens: Some(191),
+                cache_read_tokens: Some(12_332),
+                turn_cost_usd: None,
+                total_cost_usd: None,
+                context_used_tokens: None,
+                context_window_tokens: None,
+            }]
+        );
+
+        let with_window = parse_acp_prompt_result_usage(&json!({
+            "inputTokens": 1200,
+            "outputTokens": 34,
+            "cachedReadTokens": 200,
+            "contextWindow": 1_000_000,
+        }));
+        assert_eq!(
+            with_window,
+            vec![
+                DriverEvent::UsageUpdated {
+                    input_tokens: Some(1200),
+                    output_tokens: Some(34),
+                    cache_read_tokens: Some(200),
+                    turn_cost_usd: None,
+                    total_cost_usd: None,
+                    context_used_tokens: None,
+                    context_window_tokens: None,
+                },
+                DriverEvent::ContextUsageUpdated(ContextUsageUpdate::WindowOnly {
+                    window_tokens: 1_000_000,
+                }),
+            ]
+        );
+    }
+
+    /// `usage_update` 在 `used == 0` 时只报窗口上限；`token_usage` 缺少显式 `used` 时不拼凑估算。
+    #[test]
+    fn agy_usage_update_handles_zero_used_and_never_falls_back_to_input_sum() {
+        let mut st = AcpSessionStreamState::default();
+        let init = parse_acp_session_update(
+            &json!({ "sessionUpdate": "usage_update", "used": 0, "size": 1_048_576 }),
+            &mut st,
+        );
+        assert_eq!(
+            init,
+            vec![DriverEvent::ContextUsageUpdated(
+                ContextUsageUpdate::WindowOnly {
+                    window_tokens: 1_048_576,
+                }
+            )]
+        );
+
+        let no_used = parse_acp_session_update(
+            &json!({
+                "sessionUpdate": "token_usage",
+                "inputTokens": 50_000,
+                "cachedReadTokens": 40_000,
+                "outputTokens": 300,
+            }),
+            &mut st,
+        );
+        assert_eq!(
+            no_used,
+            vec![DriverEvent::UsageUpdated {
+                input_tokens: Some(50_000),
+                output_tokens: Some(300),
+                cache_read_tokens: Some(40_000),
+                turn_cost_usd: None,
+                total_cost_usd: None,
+                context_used_tokens: None,
+                context_window_tokens: None,
+            }]
+        );
     }
 
     #[test]
