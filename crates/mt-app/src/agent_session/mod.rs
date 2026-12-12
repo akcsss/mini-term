@@ -106,6 +106,7 @@ pub(crate) mod icons;
 mod image_chips;
 mod interaction;
 mod link_menu;
+mod markdown_cache;
 mod markdown_keys;
 mod math;
 mod md_memo;
@@ -308,6 +309,10 @@ pub struct AgentSessionView {
     /// （orca `native-chat-reader-scroll-input`），可打印键转进输入框。
     timeline_focus: FocusHandle,
     cached_rows: Rc<Vec<TimelineRow>>,
+    /// 视图级 Markdown `TextViewState` 缓存（切 tab / 过渡动画 / 查找开关不销毁重建）。
+    markdown_cache: markdown_cache::MarkdownCacheHandle,
+    /// 供 `ListState::set_item_measurement_readiness` 闭包只读查询的最新行快照。
+    readiness_rows: Rc<RefCell<Rc<Vec<TimelineRow>>>>,
     last_seen_revision: u64,
     dirty_while_hidden: bool,
     refresh_count: usize,
@@ -540,7 +545,21 @@ impl AgentSessionView {
             })
             .unwrap_or_default();
         let row_count = initial_rows.len();
+        let initial_rows = Rc::new(initial_rows);
+        let markdown_cache = markdown_cache::MarkdownCacheHandle::new(cx.weak_entity());
+        markdown_cache.prewarm_tail(&initial_rows, cx);
+        let readiness_rows = Rc::new(RefCell::new(Rc::clone(&initial_rows)));
         let scroller_state = cx.new(|cx| ChatScrollerState::new(row_count, cx));
+        {
+            let cache = markdown_cache.clone();
+            let rows_ref = Rc::clone(&readiness_rows);
+            scroller_state.read(cx).set_item_measurement_readiness(move |ix, cx| {
+                rows_ref
+                    .borrow()
+                    .get(ix)
+                    .is_none_or(|row| cache.is_row_ready(row, cx))
+            });
+        }
 
         let mut subs = Vec::new();
         subs.push(
@@ -658,7 +677,9 @@ impl AgentSessionView {
             attachments: initial_attachments,
             scroller_state,
             timeline_focus: cx.focus_handle(),
-            cached_rows: Rc::new(initial_rows),
+            cached_rows: initial_rows,
+            markdown_cache,
+            readiness_rows,
             last_seen_revision: initial_revision,
             dirty_while_hidden: false,
             refresh_count: 0,
@@ -1294,7 +1315,7 @@ impl AgentSessionView {
                 let added = new_ix - old_anchor;
                 // 加载条随最后一页消失：把它连同新行一起换进来
                 let loader_gone = old_anchor == 1 && !new_has_loader;
-                self.cached_rows = Rc::new(next);
+                self.set_cached_rows(next);
                 let total = self.cached_rows.len();
                 self.scroller_state.update(cx, |sc, cx| {
                     // 读者停在加载条上（已滚到最顶）：插入后把原首条正文行顶回视口顶，
@@ -1432,6 +1453,25 @@ impl AgentSessionView {
         .detach();
     }
 
+    /// 统一替换当前时间线行表：同步 `ListState` 就绪谓词快照并清理已移出行的 Markdown 缓存。
+    fn set_cached_rows(&mut self, next: Vec<TimelineRow>) {
+        let rc = Rc::new(next);
+        self.markdown_cache.retain_for_rows(&rc);
+        *self.readiness_rows.borrow_mut() = Rc::clone(&rc);
+        self.cached_rows = rc;
+    }
+
+    /// 某段 >4KB Markdown 的首次后台解析落地：通知对应行重测真实高度并撤掉保守占位。
+    fn on_markdown_parse_settled(&mut self, seg_id: &SharedString, cx: &mut Context<Self>) {
+        if let Some(ix) = markdown_cache::find_row_index_for_seg(&self.cached_rows, seg_id.as_ref())
+        {
+            self.scroller_state.update(cx, |scroller, cx| {
+                scroller.remeasure_items(ix..ix + 1, cx);
+            });
+        }
+        cx.notify();
+    }
+
     fn apply_projected_rows(&mut self, next: Vec<TimelineRow>, cx: &mut Context<Self>) -> bool {
         let diff = diff_keyed_rows(&self.cached_rows, &next);
         let old_len = self.cached_rows.len();
@@ -1439,7 +1479,7 @@ impl AgentSessionView {
         match diff {
             RowDiff::Unchanged => false,
             RowDiff::Remeasure(range) => {
-                self.cached_rows = Rc::new(next);
+                self.set_cached_rows(next);
                 self.scroller_state.update(cx, |scroller, cx| {
                     scroller.remeasure_items(range, cx);
                 });
@@ -1449,7 +1489,7 @@ impl AgentSessionView {
                 old_range,
                 new_count,
             } => {
-                self.cached_rows = Rc::new(next);
+                self.set_cached_rows(next);
                 self.scroller_state.update(cx, |scroller, cx| {
                     let first_fill = old_len == 0 && new_len > 0;
                     if first_fill || !scroller.splice(old_range, new_count, cx) {
@@ -5719,17 +5759,15 @@ impl Render for AgentSessionView {
         );
         // 历史窗口里的行按「忙」画：不给「回到此处」（只对实时状态里的回合有效，R5#30）
         let rows_busy = chat_busy || self.history_window_shown();
-        // 查找：非 Markdown 行整行标出（行下标 → 是不是当前项）；Markdown 正文改用自管 state 挂区间高亮
+        self.markdown_cache.begin_frame();
+        let inner_w = (self.panel_width_px - typo.inset_x_px * 2.0 - 10.0).max(200.0);
+        let markdown_content_width_px = typo.max_width_px.map_or(inner_w, |cap| inner_w.min(cap));
+        // 查找：非 Markdown 行整行标出（行下标 → 是不是当前项）；Markdown 正文复用视图级缓存
         let find_row_marks = if self.find_bar_open {
             self.find.row_marks()
         } else {
             HashMap::new()
         };
-        let find_states = Rc::new(if self.find_bar_open {
-            self.find.text_states()
-        } else {
-            HashMap::new()
-        });
         let nav_rail = self.render_message_rail(
             rail_visible && !is_empty,
             &root_eid,
@@ -5754,9 +5792,9 @@ impl Render for AgentSessionView {
         self.prune_stopping(&state);
         let now_ms = chrono::Utc::now().timestamp_millis();
         let subagent_sheet_el = if self.subagent_sheet.is_open() {
-            let no_find_states = HashMap::new();
             let env = timeline::RowEnv {
-                find_states: &no_find_states,
+                markdown_cache: None,
+                markdown_content_width_px,
                 cwd: &cwd,
                 tokens,
                 typo,
@@ -5820,9 +5858,10 @@ impl Render for AgentSessionView {
             }
         } else {
             let view_entity = cx.entity();
+            let allow_rearm_follow = !self.markdown_cache.has_pending(cx);
             let (list_state, jump_shown, scroll_pending) =
                 self.scroller_state.update(cx, |sc, _| {
-                    let pending = sc.sync_on_render();
+                    let pending = sc.sync_on_render(allow_rearm_follow);
                     (sc.list_state().clone(), sc.shows_jump_button(), pending)
                 });
             // R5#30：历史窗口开着时「回到最新」常显，点了回到实时
@@ -5834,6 +5873,7 @@ impl Render for AgentSessionView {
             let item_count = list_state.item_count();
             let top_pad = typo.sp(TRANSCRIPT_TOP_UNITS);
             let bottom_pad = typo.sp(TRANSCRIPT_BOTTOM_UNITS);
+            let markdown_cache = self.markdown_cache.clone();
             // 首尾行的上下留白骑在行上（列表自带 padding 会让滚动范围短一截，同 `MessageScroller`）
             let list = gpui::list(list_state.clone(), move |ix, _window, cx| {
                 let Some(row) = rows.get(ix) else {
@@ -5841,7 +5881,8 @@ impl Render for AgentSessionView {
                 };
                 let search_match = find_row_marks.get(&ix).copied();
                 let env = timeline::RowEnv {
-                    find_states: &find_states,
+                    markdown_cache: Some(&markdown_cache),
+                    markdown_content_width_px,
                     cwd: &cwd,
                     tokens,
                     typo,

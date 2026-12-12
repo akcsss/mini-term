@@ -444,7 +444,7 @@ impl AgentSessionView {
             .rows
             .iter()
             .enumerate()
-            .map(|(ix, row)| render_row(row, ix, None, env, view.clone(), cx))
+            .map(|(ix, row)| render_row(row, ix, None, env, view.clone(), &mut *cx))
             .collect();
         let ending = data.ending.clone().map(|ending| match ending {
             SubagentEnding::Reply(text) | SubagentEnding::Error(text) => {

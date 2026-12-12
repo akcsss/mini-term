@@ -202,6 +202,41 @@ pub fn empty_state_compact(height_px: f32) -> bool {
     height_px > 0.0 && height_px < EMPTY_STATE_COMPACT_BELOW_PX
 }
 
+/// 估算尚未完成首次异步解析（典型为 >4KB）的 Markdown 正文保守占位高度（px）。
+///
+/// `gpui-base` 的 `TextViewState` 对超过 4KB 的 Markdown 走后台线程解析，首帧 `parsed_content`
+/// 为空、自然高度为 0px。如果不给保守下界占位，`gpui::list`（`FollowMode::Tail`）从尾部往前
+/// 测时整段正文坍缩，会一路倒推到 `item_ix = 0` 闪现会话顶部内容；后台解析落地后即刻撤掉该占位，
+/// 恢复精确测量高度。
+pub fn estimate_pending_markdown_height(
+    source: &str,
+    content_width_px: f32,
+    font_size_px: f32,
+    line_height_px: f32,
+) -> f32 {
+    if source.trim().is_empty() {
+        return 0.0;
+    }
+    let font_px = font_size_px.max(10.0);
+    let line_h = line_height_px.max(font_px * 1.2);
+    let width_px = content_width_px.max(200.0);
+    let ems_per_line = (width_px / font_px).max(12.0);
+    let mut visual_lines = 0.0_f32;
+    for raw_line in source.split('\n') {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            visual_lines += 0.5;
+            continue;
+        }
+        let mut line_ems = 0.0_f32;
+        for ch in trimmed.chars() {
+            line_ems += if ch.is_ascii() { 0.55 } else { 1.0 };
+        }
+        visual_lines += (line_ems / ems_per_line).ceil().max(1.0);
+    }
+    (visual_lines * line_h * 0.9).clamp(line_h * 4.0, 4000.0)
+}
+
 /// 时间线最小高度 `clamp(20 单位, 40%, 65 单位)`（`NativeChatDockTranscript`）：
 /// 默认字号下即 clamp(80px, 40%, 260px)。
 pub fn timeline_floor_px(pane_height_px: f32, scale: ChatTypeScale) -> f32 {
@@ -988,6 +1023,33 @@ mod tests {
         assert_eq!(
             root_key_route(k("escape", None), false, false),
             RootKeyRoute::None
+        );
+    }
+
+    #[test]
+    fn 异步解析中markdown保守占位高度随正文增长且不坍缩() {
+        assert_eq!(estimate_pending_markdown_height("", 760.0, 13.0, 20.0), 0.0);
+        assert_eq!(
+            estimate_pending_markdown_height("   \n\t ", 760.0, 13.0, 20.0),
+            0.0
+        );
+        // 典型 >4KB 中文多段回答（~40 段），保守估算应轻松高过常规视口且贴近真实 ~1200px
+        let long_zh = "这是一段真实长度的中文回复正文，用来模拟代码分析、方案对比与修改说明，确保单条回复超过四千字节。\n\n"
+            .repeat(40);
+        let h_zh = estimate_pending_markdown_height(&long_zh, 760.0, 13.0, 20.0);
+        assert!(
+            (800.0..=1800.0).contains(&h_zh),
+            "长中文回复估算高度应落在合理区间，实得 {h_zh}"
+        );
+        // 无换行超长英文同样按宽度折行，不坍缩成单行
+        let long_en = "word ".repeat(1000);
+        let h_en = estimate_pending_markdown_height(&long_en, 760.0, 13.0, 20.0);
+        assert!(h_en >= 600.0, "长英文回复估算高度不应坍缩，实得 {h_en}");
+        // 超大文本应封顶在 4000px，避免把滚动范围估爆
+        let huge = "很长的一行内容\n".repeat(2000);
+        assert_eq!(
+            estimate_pending_markdown_height(&huge, 760.0, 13.0, 20.0),
+            4000.0
         );
     }
 }

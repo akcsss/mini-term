@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement,
+    Context, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement,
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Task, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -187,14 +187,6 @@ impl FindState {
             .as_ref()
             .is_some_and(|h| h.failed && h.needle == needle)
     }
-    /// 查找打开期间各段正文改用的自管 state（渲染时按 `TextView` id 取）。
-    pub fn text_states(&self) -> HashMap<SharedString, Entity<TextViewState>> {
-        self.prose
-            .iter()
-            .map(|(id, p)| (id.clone(), p.state.clone()))
-            .collect()
-    }
-
     /// 测试：某段正文自管 state 上搜到的区间（渲染文字的字节区间）。
     #[cfg(test)]
     pub fn prose_ranges(&self, seg: &str) -> Option<Vec<Range<usize>>> {
@@ -328,6 +320,9 @@ impl AgentSessionView {
         self.find_bar_open = false;
         self.find.hits.clear();
         self.find.current = 0;
+        for prose in self.find.prose.values() {
+            prose.state.update(cx, |s, cx| s.clear_range_highlights(cx));
+        }
         self.find.prose.clear();
         self.find.rescan_task = None;
         // 整史答案留着（下次打开同一查询、库没变就不用再问），在问的与落点作废
@@ -442,7 +437,13 @@ impl AgentSessionView {
                 }
             }
         }
-        self.find.prose.retain(|seg, _| alive.contains(seg));
+        self.find.prose.retain(|seg, prose| {
+            let keep = alive.contains(seg);
+            if !keep {
+                prose.state.update(cx, |s, cx| s.clear_range_highlights(cx));
+            }
+            keep
+        });
 
         // 整段历史：答案过期就（延后）再问；手上的答案对得上这个查询就按画着的范围切前后两段
         let state = self.snapshot(cx);
@@ -717,8 +718,8 @@ impl AgentSessionView {
         cx: &mut Context<Self>,
     ) -> usize {
         if !self.find.prose.contains_key(seg) {
-            let text = source.clone();
-            let state = cx.new(|cx| TextViewState::markdown(text.as_str(), cx));
+            // 复用视图级共享 TextViewState：查找开关零重建、大段正文秒搜
+            let (state, _) = self.markdown_cache.ensure(seg, source, cx);
             // 大段正文在后台解析：解析落地（渲染文字变了）时重搜；设高亮也会通知，那次不算
             let seg_key = seg.clone();
             let observe = cx.observe(&state, move |this, state, cx| {
@@ -747,10 +748,8 @@ impl AgentSessionView {
         let prose = self.find.prose.get_mut(seg).expect("刚插入");
         if prose.source != *source {
             prose.source = source.clone();
-            let text = source.clone();
-            prose
-                .state
-                .update(cx, |s, cx| s.set_text(text.as_str(), cx));
+            let (state, _) = self.markdown_cache.ensure(seg, source, cx);
+            prose.state = state;
         }
         let rendered = prose.state.read(cx).rendered_text();
         let fresh = prose

@@ -65,6 +65,12 @@ impl ChatScrollerState {
         &self.list_state
     }
 
+    /// 透传给底层 `ListState`：判断某一行当前测量高度是否已稳定（例如 >4KB Markdown 异步解析
+    /// 尚未落地前返回 `false`，避免把临时占位高度锁死或破坏非贴底锚点）。
+    pub fn set_item_measurement_readiness(&self, ready: impl Fn(usize, &gpui::App) -> bool + 'static) {
+        self.list_state.set_item_measurement_readiness(ready);
+    }
+
     pub fn item_count(&self) -> usize {
         self.list_state.item_count()
     }
@@ -259,20 +265,27 @@ impl ChatScrollerState {
     /// 每次滚动之后：离底 ≤4px 且是朝末尾靠近时重新跟随（orca `FOLLOW_REARM_PX`）。
     /// 只在跟随态或「回到最新」显隐变了时通知 —— 视图观察本实体，逐像素通知会让整页跟着重排。
     fn on_scrolled(&mut self, cx: &mut Context<Self>) {
-        if self.settle() {
+        if self.settle(true) {
             cx.notify();
         }
     }
 
     /// [`Self::on_scrolled`] 的判定部分；返回跟随态或按钮显隐有没有变。
-    fn settle(&mut self) -> bool {
+    ///
+    /// `allow_rearm_follow = false`（存在尚未解析落地的 Markdown 或视口尚未排过版）时，
+    /// 不把非贴底状态误重接回 `FollowMode::Tail`，防止瞬态高度坍缩丢掉用户的阅读位置。
+    fn settle(&mut self, allow_rearm_follow: bool) -> bool {
         let shown_before = self.jump_shown;
         let following_before = self.list_state.is_following_tail();
+        let viewport_ready = self.list_state.viewport_bounds().size.height > px(0.);
         let distance = self.distance_from_bottom();
-        if should_rearm_follow(following_before, distance, self.last_distance) {
+        if allow_rearm_follow
+            && viewport_ready
+            && should_rearm_follow(following_before, distance, self.last_distance)
+        {
             self.list_state.set_follow_mode(FollowMode::Tail);
             self.last_distance = 0.0;
-        } else {
+        } else if allow_rearm_follow && viewport_ready {
             self.last_distance = distance;
         }
         self.jump_shown = self.shows_jump_button();
@@ -281,13 +294,13 @@ impl ChatScrollerState {
 
     /// 回弹手势与拖滚动条会绕过列表自己的滚动处理器：渲染时补判一次（不通知，本帧就在重画）。
     /// 键盘滚动没走完时在这里接着走一步；返回 `true` = 还没走完，调用方要再请求一帧。
-    pub fn sync_on_render(&mut self) -> bool {
+    pub fn sync_on_render(&mut self, allow_rearm_follow: bool) -> bool {
         if std::mem::take(&mut self.awaiting_layout) {
             // 上一步在帧外走的、还没排过版：这一帧只排版，下一帧再走
         } else {
             self.step_pending_scroll();
         }
-        let _ = self.settle();
+        let _ = self.settle(allow_rearm_follow);
         self.pending_scroll != 0.0
     }
 

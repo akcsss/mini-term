@@ -9,7 +9,6 @@
 //! - 每开一次窗口是一代（`history_generation`）：被替换掉的那一代的页、加载状态不会落进新窗口。
 //! - 窗口里的回合不给「回到此处」「Fork」「Continue」（这些动作只对实时状态里的回合有效）。
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::Context;
@@ -302,7 +301,7 @@ impl AgentSessionView {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let next = self.project_rows_for_state(&st, now_ms);
         let len = next.len();
-        self.cached_rows = Rc::new(next);
+        self.set_cached_rows(next);
         self.last_seen_revision = self.manager.session_revision(&self.id);
         self.scroller_state.update(cx, |sc, cx| sc.reset(len, cx));
         if self.find_bar_open {

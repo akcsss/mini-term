@@ -833,3 +833,289 @@ fn 带附件时上键不翻历史_去掉附件后照常取回(cx: &mut gpui::Tes
     vcx.run_until_parked();
     assert_eq!(text(vcx), "上一条消息", "没附件时 ↑ 取回上一条");
 }
+
+#[gpui::test]
+fn 两个gui会话切换时不得闪现顶部内容(cx: &mut gpui::TestAppContext) {
+    init_app(cx);
+    let root_dir = std::env::temp_dir();
+    let config = mt_config::AppConfig {
+        projects: vec![mt_config::ProjectConfig::new(
+            "p1",
+            "switch-flash-proj",
+            root_dir.to_string_lossy().into_owned(),
+        )],
+        last_active_project_id: Some("p1".into()),
+        terminal_animations: Some(true),
+        ..Default::default()
+    };
+    let store = cx.new(|cx| AppStore::git_test_store(config, cx));
+    cx.update(|cx| AppStore::set_global(store.clone(), cx));
+    let terminal_area = cx.new(|cx| crate::terminal_area::TerminalArea::new(store.clone(), cx));
+    let workbench = cx.new(|cx| {
+        crate::workbench_area::WorkbenchArea::new(store.clone(), terminal_area.clone(), cx)
+    });
+    cx.update(|cx| crate::workbench_area::install(workbench.clone(), cx));
+    struct Shell(Entity<crate::workbench_area::WorkbenchArea>);
+    impl Render for Shell {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+    let (_shell, vcx) = cx.add_window_view(|_, _| Shell(workbench.clone()));
+    vcx.simulate_resize(gpui::size(px(1000.0), px(720.0)));
+    let mgr = store.read_with(&*vcx, |s, _| s.agent_manager());
+
+    // 造 3 轮长中文回复（每条 > 4KB UTF-8，模拟真实 AI 会话）
+    let long_answer = |tag: &str, i: usize| {
+        format!(
+            "## {tag} 第 {i} 轮分析\n\n{}",
+            "这是一段真实长度的中文回复正文，用来模拟代码分析、方案对比与修改说明，确保单条回复超过四千字节。\n\n"
+                .repeat(40)
+        )
+    };
+    assert!(long_answer("A", 1).len() > 4096);
+    let a = new_session(&mgr, root_dir.clone());
+    let b = new_session(&mgr, root_dir.clone());
+    let c = new_session(&mgr, root_dir.clone());
+    for i in 1..=3 {
+        finished_turn(&mgr, &a, &format!("A-问题-{i}"), &long_answer("A", i));
+        finished_turn(&mgr, &b, &format!("B-问题-{i}"), &long_answer("B", i));
+        finished_turn(&mgr, &c, &format!("C-问题-{i}"), &long_answer("C", i));
+    }
+
+    let draw_only = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    };
+    let draw_once = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        vcx.run_until_parked();
+    };
+    let snap_scroll = |vcx: &mut gpui::VisualTestContext, view: &Entity<AgentSessionView>| {
+        view.read_with(&*vcx, |v, cx| {
+            let sc = v.scroller_state.read(cx);
+            let list = sc.list_state();
+            let top = list.logical_scroll_top();
+            let b0 = list.bounds_for_item(0).map(|r| (f32::from(r.top()), f32::from(r.size.height)));
+            let last_ix = list.item_count().saturating_sub(1);
+            let blast = list
+                .bounds_for_item(last_ix)
+                .map(|r| (f32::from(r.top()), f32::from(r.size.height)));
+            (
+                top.item_ix,
+                f32::from(top.offset_in_item),
+                f32::from(list.max_offset_for_scrollbar().y),
+                list.is_following_tail(),
+                b0,
+                blast,
+            )
+        })
+    };
+
+    // 打开 A 与 B 两个同级页签；C 作为冷恢复 tab（视图未建）挂进布局
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.open_agent_pane("p1", a.clone(), None, window, cx);
+        });
+    });
+    for _ in 0..4 {
+        draw_once(vcx);
+    }
+
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.open_agent_pane("p1", b.clone(), Some(a.tracker_id()), window, cx);
+        });
+    });
+    for _ in 0..4 {
+        draw_once(vcx);
+    }
+    // 推进时钟让开 tab 过渡动画彻底结束
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    draw_once(vcx);
+    draw_once(vcx);
+
+    // 把 C 作为未物化视图的冷 tab 放进同组布局
+    vcx.update(|_window, cx| {
+        store.update(cx, |s, cx| {
+            let mut layout = s
+                .project_state("p1")
+                .unwrap()
+                .active_layout()
+                .unwrap()
+                .clone();
+            let pane_c = mt_app_core::tree::PaneState::new_agent(
+                c.clone(),
+                Some("claude"),
+                "C",
+                None,
+            );
+            if let mt_app_core::tree::SplitNode::Leaf { panes, .. } = &mut layout {
+                panes.push(pane_c);
+            }
+            s.set_test_layout("p1", layout, cx);
+        });
+    });
+    draw_once(vcx);
+
+    let view_a = store.read_with(&*vcx, |s, _| s.agent_view(&a).unwrap().clone());
+    let view_b = store.read_with(&*vcx, |s, _| s.agent_view(&b).unwrap().clone());
+
+    let before_a = snap_scroll(vcx, &view_a);
+    let before_b = snap_scroll(vcx, &view_b);
+    assert!(before_a.0 > 0 && before_a.4.is_none(), "A 切走前应停在底部：{before_a:?}");
+    assert!(before_b.0 > 0 && before_b.4.is_none(), "B 当前应停在底部：{before_b:?}");
+    assert!(
+        view_a.read_with(&*vcx, |v, _| v.markdown_cache.len()) > 0,
+        "A 应已将渲染过的 Markdown 正文保活进视图级缓存"
+    );
+
+    // 场景 1：热切换 B -> A（开动效 + >4KB），首帧目标 A 与退场旧 B 均不得坍缩或闪顶
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.activate_pane("p1", &a.tracker_id(), window, cx);
+        });
+    });
+    draw_only(vcx);
+    let sa_f1 = snap_scroll(vcx, &view_a);
+    let sb_f1 = snap_scroll(vcx, &view_b);
+    assert!(
+        sa_f1.0 > 0 && sa_f1.4.is_none() && sa_f1.5.is_some_and(|(_, h)| h > 500.0),
+        "B->A 动效首帧目标 A 不得坍缩或闪顶：{sa_f1:?}"
+    );
+    assert!(
+        sb_f1.0 > 0 && sb_f1.4.is_none() && sb_f1.5.is_some_and(|(_, h)| h > 500.0),
+        "B->A 动效首帧退场旧 B 不得坍缩或闪顶：{sb_f1:?}"
+    );
+    // 等真实过渡时间走完（TERMINAL_SWAP 220ms），确认切回稳态那一帧同样零坍缩、零闪顶
+    std::thread::sleep(std::time::Duration::from_millis(260));
+    draw_only(vcx);
+    let swap_after = terminal_area.read_with(&*vcx, |t, _| t.tab_swap_old_pane_ids().len());
+    assert_eq!(swap_after, 0, "超过过渡时长后 tab_swap 应自动收掉回到稳态");
+    let sa_steady = snap_scroll(vcx, &view_a);
+    assert!(
+        sa_steady.0 > 0 && sa_steady.4.is_none() && sa_steady.5.is_some_and(|(_, h)| h > 500.0),
+        "B->A 过渡结束切回稳态那帧 A 不得闪顶：{sa_steady:?}"
+    );
+    vcx.run_until_parked();
+
+    // 场景 2：关动效后热切换 A -> B（纯 unmount/remount，无 tab_swap 包装），首帧不闪顶
+    vcx.update(|_window, cx| {
+        store.update(cx, |s, cx| {
+            s.patch_config(|c| c.terminal_animations = Some(false), cx);
+        });
+    });
+    draw_once(vcx);
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.activate_pane("p1", &b.tracker_id(), window, cx);
+        });
+    });
+    draw_only(vcx);
+    let sb_noanim_f1 = snap_scroll(vcx, &view_b);
+    assert!(
+        sb_noanim_f1.0 > 0
+            && sb_noanim_f1.4.is_none()
+            && sb_noanim_f1.5.is_some_and(|(_, h)| h > 500.0),
+        "无动效 A->B 首帧 B 不得闪顶：{sb_noanim_f1:?}"
+    );
+    vcx.run_until_parked();
+
+    // 场景 3：切到从未画过的冷恢复会话 C（>4KB），后台解析完成前的首帧也不得闪顶，落地后稳在底部
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.activate_pane("p1", &c.tracker_id(), window, cx);
+        });
+    });
+    draw_only(vcx);
+    let view_c = store.read_with(&*vcx, |s, _| s.agent_view(&c).unwrap().clone());
+    let sc_cold_f1 = snap_scroll(vcx, &view_c);
+    assert!(
+        sc_cold_f1.0 > 0 && sc_cold_f1.4.is_none() && sc_cold_f1.3,
+        "冷恢复 B->C 首帧（解析完成前）C 不得闪现顶部：{sc_cold_f1:?}"
+    );
+    vcx.run_until_parked();
+    draw_once(vcx);
+    let sc_cold_settled = snap_scroll(vcx, &view_c);
+    assert!(
+        sc_cold_settled.0 > 0
+            && sc_cold_settled.4.is_none()
+            && sc_cold_settled.3
+            && sc_cold_settled.5.is_some_and(|(_, h)| h > 500.0),
+        "冷恢复 C 解析完成后应稳停在底部真实高度：{sc_cold_settled:?}"
+    );
+
+    // 场景 4：用户在 A 中向上滚离底部（非 follow_tail），切走再切回后首帧与稳态均保持原位
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.activate_pane("p1", &a.tracker_id(), window, cx);
+        });
+    });
+    draw_once(vcx);
+    vcx.update(|_window, cx| {
+        view_a.update(cx, |v, cx| {
+            v.scroller_state.update(cx, |sc, cx| {
+                sc.scroll_to_offset(
+                    gpui::ListOffset {
+                        item_ix: 5,
+                        offset_in_item: px(200.0),
+                    },
+                    cx,
+                );
+            });
+        });
+    });
+    draw_once(vcx);
+    let sa_mid_before = snap_scroll(vcx, &view_a);
+    assert_eq!(sa_mid_before.0, 5);
+    assert!(!sa_mid_before.3, "上滚后应脱离贴底跟随");
+
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.activate_pane("p1", &b.tracker_id(), window, cx);
+        });
+    });
+    draw_once(vcx);
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.activate_pane("p1", &a.tracker_id(), window, cx);
+        });
+    });
+    draw_only(vcx);
+    let sa_mid_f1 = snap_scroll(vcx, &view_a);
+    assert_eq!(sa_mid_f1.0, 5, "非贴底切回首帧不应闪到顶部：{sa_mid_f1:?}");
+    assert!(!sa_mid_f1.3, "非贴底切回首帧不应被误重接跟随：{sa_mid_f1:?}");
+    vcx.run_until_parked();
+    draw_once(vcx);
+    let sa_mid_settled = snap_scroll(vcx, &view_a);
+    assert_eq!(sa_mid_settled.0, 5, "非贴底切回稳态应保留原阅读行：{sa_mid_settled:?}");
+    assert!(!sa_mid_settled.3, "非贴底切回稳态应继续保持非跟随：{sa_mid_settled:?}");
+
+    // 场景 5：后台隐藏期间 B 收到一条新的 >4KB 回复，再切回 B 时首帧不得闪顶
+    finished_turn(&mgr, &b, "B-后台新问题", &long_answer("B-后台", 4));
+    vcx.update(|window, cx| {
+        store.update(cx, |s, cx| {
+            s.patch_config(|c| c.chat_mark_new_messages = Some(false), cx);
+            s.activate_pane("p1", &b.tracker_id(), window, cx);
+        });
+    });
+    draw_only(vcx);
+    let sb_bg_f1 = snap_scroll(vcx, &view_b);
+    assert!(
+        sb_bg_f1.0 > 0 && sb_bg_f1.4.is_none(),
+        "后台新增 >4KB 回复后切回 B，首帧不得闪顶：{sb_bg_f1:?}"
+    );
+    vcx.run_until_parked();
+    draw_once(vcx);
+    let sb_bg_settled = snap_scroll(vcx, &view_b);
+    assert!(
+        sb_bg_settled.0 > 0
+            && sb_bg_settled.4.is_none()
+            && sb_bg_settled.5.is_some_and(|(_, h)| h > 500.0),
+        "后台新增回复解析落地后 B 应稳在底部：{sb_bg_settled:?}"
+    );
+}

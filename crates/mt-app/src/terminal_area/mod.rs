@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, AppContext, Bounds, ClickEvent, Context, Entity,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Entity,
     FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseUpEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString, Size,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, anchored, canvas, deferred,
@@ -206,8 +206,6 @@ pub struct TerminalArea {
     render_gen: u64,
     /// 上一帧的整块内容键:(项目, 面板, 最大化叶)。项目一换只记不播。
     last_area_key: Option<(String, String, Option<String>)>,
-    /// 换场动画序号:同一处连续快速切换时,上一场动画的 id 必须让位。
-    swap_seq: u64,
     /// 终端区在窗口里的原点(量尺 canvas 顺手记的)。`pane_rects` 是窗口坐标,
     /// Reveal 的起点矩形要换算成相对终端区的坐标。
     area_origin: gpui::Point<Pixels>,
@@ -319,7 +317,6 @@ impl TerminalArea {
             last_leaf_active: HashMap::new(),
             render_gen: 0,
             last_area_key: None,
-            swap_seq: 0,
             area_origin: gpui::Point::default(),
             suppress_leaf: None,
             rendering_exit: false,
@@ -556,7 +553,7 @@ impl Render for TerminalArea {
         self.render_gen += 1;
         // 转圈灯新一轮登记(顺手回收上一轮没画到的,见 `crate::spin_dot`)
         self.spin_dots.begin();
-        // 整块换场播完即自动摘除出场层
+        // 整块换场与叶内切 tab 换场播完即自动摘除出场层
         if self
             .area_swap
             .as_ref()
@@ -564,6 +561,7 @@ impl Render for TerminalArea {
         {
             self.area_swap = None;
         }
+        self.tab_swaps.retain(|_, swap| swap.transition.running());
         let prev_layout = self.layout_snapshot.clone();
         let layout_changed = {
             let store = self.store.read(cx);
