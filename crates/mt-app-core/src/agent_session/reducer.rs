@@ -167,13 +167,24 @@ pub fn reduce_events_batch(
 
     let new_status = state.status.to_pane_status();
     let new_attention = state.needs_attention();
-    if new_status != old_status || new_attention != old_attention || last_cause.is_some() {
+    // GUI 会话是结构化协议，只有明确的 `"Stop"`（`TurnOutcome::Completed`）才算回合完成；
+    // 其它 `AiWorking -> AiIdle` 下降沿绝不以 `cause == None` 出去，避免落进
+    // `DoneTracker::is_completion` 为终端无 hook 降级路径保留的 `None` 口子。
+    let cause = if last_cause.is_none()
+        && old_status == PaneStatus::AiWorking
+        && new_status == PaneStatus::AiIdle
+    {
+        Some("Quiet")
+    } else {
+        last_cause
+    };
+    if new_status != old_status || new_attention != old_attention || cause.is_some() {
         combined.status_notice = Some(StatusChangeNotice {
             old_status,
             new_status,
             old_attention,
             new_attention,
-            cause: last_cause,
+            cause,
         });
     }
     combined
@@ -349,6 +360,7 @@ pub fn reduce_event(state: &mut AgentThreadState, event: DriverEvent) -> ReduceE
                 state.status,
                 AgentRunStatus::Detached | AgentRunStatus::Connecting | AgentRunStatus::Error
             ) {
+                let was_connecting = state.status == AgentRunStatus::Connecting;
                 let has_in_progress = state
                     .turns
                     .last()
@@ -358,6 +370,11 @@ pub fn reduce_event(state: &mut AgentThreadState, event: DriverEvent) -> ReduceE
                 } else {
                     AgentRunStatus::Idle
                 };
+                // 握手收尾（Connecting → Idle）只是连上了，并不是回合完成：显式标非 Stop 成因，
+                // 避免 `DoneTracker::is_completion` 把 `cause == None` 误判成完成下降沿。
+                if was_connecting && state.status == AgentRunStatus::Idle {
+                    explicit_cause = Some("Initialized");
+                }
                 // 连接中发的消息进了队（新建 / 分叉会话后台握手期间，状态是「连接中」）：连上了就发，
                 // 不必等一个永远不会来的回合结束（B5 E2E：agy 分叉后的首条消息一直停在「排队中」）。
                 // 重启还原的队列是暂停的，不在这里自动发
@@ -1558,6 +1575,9 @@ pub fn reduce_event(state: &mut AgentThreadState, event: DriverEvent) -> ReduceE
             exit_code,
             stderr_tail,
         } => {
+            let had_pending_interactions = !state.pending_interactions.is_empty();
+            let had_running_bg_tasks = state.background_tasks.iter().any(|t| t.state.is_running());
+            let mut had_running_bg_subagent = false;
             push_cancelled_interaction_records(state, None, &mut effects);
             clear_transient_activity(state);
             super::background_tasks::stop_running_background_tasks(&mut state.background_tasks);
@@ -1570,16 +1590,29 @@ pub fn reduce_event(state: &mut AgentThreadState, event: DriverEvent) -> ReduceE
                         && meta.subagent.background
                     {
                         *status = ToolStatus::Interrupted;
+                        had_running_bg_subagent = true;
                         effects.persist_delta.mark_item(seq, idx);
                     }
                 }
             }
+            let has_in_progress_turn = state
+                .turns
+                .last()
+                .is_some_and(|t| t.status == TurnStatus::InProgress);
+            let was_active = matches!(
+                state.status,
+                AgentRunStatus::Working | AgentRunStatus::Connecting | AgentRunStatus::Stopping
+            ) || has_in_progress_turn
+                || had_pending_interactions
+                || had_running_bg_tasks
+                || had_running_bg_subagent;
+
             if graceful {
                 // 空闲回收或宿主主动关闭 stdin：静默回到 Detached，不丢内容也不报红
                 if state.status != AgentRunStatus::Error {
                     state.status = AgentRunStatus::Detached;
                 }
-            } else {
+            } else if was_active {
                 state.status = AgentRunStatus::Error;
                 let raw_stderr = stderr_tail
                     .as_deref()
@@ -1614,6 +1647,11 @@ pub fn reduce_event(state: &mut AgentThreadState, event: DriverEvent) -> ReduceE
                     effects.persist_delta.mark_item(seq, turn.items.len() - 1);
                 }
                 explicit_cause = Some("StopFailure");
+            } else if state.status != AgentRunStatus::Error {
+                // 空闲（Idle / Detached）会话所依附的共享或后台进程意外退出时，没有在途任务被打断：
+                // 静默回落 Detached，下次发消息自动重连；既不在旧回合尾巴追加报错，也不触发 StopFailure 群响。
+                // 已处于 Error 态（如 AuthExpired / ConnectFailed 刚报过错）时保留原错误且不重复响铃。
+                state.status = AgentRunStatus::Detached;
             }
             effects.structural_changed = true;
             effects.content_changed = true;
@@ -1626,13 +1664,22 @@ pub fn reduce_event(state: &mut AgentThreadState, event: DriverEvent) -> ReduceE
 
     let new_status = state.status.to_pane_status();
     let new_attention = state.needs_attention();
-    if new_status != old_status || new_attention != old_attention || explicit_cause.is_some() {
+    // 同 `reduce_events_batch`：GUI 会话非 Stop 的 `AiWorking -> AiIdle` 下降沿绝不以 `cause == None` 出去。
+    let cause = if explicit_cause.is_none()
+        && old_status == PaneStatus::AiWorking
+        && new_status == PaneStatus::AiIdle
+    {
+        Some("Quiet")
+    } else {
+        explicit_cause
+    };
+    if new_status != old_status || new_attention != old_attention || cause.is_some() {
         effects.status_notice = Some(StatusChangeNotice {
             old_status,
             new_status,
             old_attention,
             new_attention,
-            cause: explicit_cause,
+            cause,
         });
     }
 
@@ -4307,5 +4354,171 @@ mod tests {
         assert_eq!(q.groups[0].windows.len(), 2);
         assert_eq!(q.groups[0].windows[0].used_percent_rounded(), 84);
         assert_eq!(q.groups[0].windows[1].used_percent_rounded(), 18);
+    }
+
+    #[test]
+    fn connecting_then_initialized_carries_non_completion_cause() {
+        let mut st = new_state(AgentDriverKind::AgyAcp);
+        let e1 = reduce_event(&mut st, DriverEvent::Connecting);
+        assert_eq!(st.status, AgentRunStatus::Connecting);
+        assert_eq!(e1.status_notice.unwrap().new_status, PaneStatus::AiWorking);
+
+        let e2 = reduce_event(
+            &mut st,
+            DriverEvent::Initialized {
+                cli_session_id: Some("cli-1".into()),
+                model: None,
+                effort: None,
+                permission_mode: None,
+                models: vec![],
+                efforts: vec![],
+                commands: vec![],
+                skills: vec![],
+            },
+        );
+        assert_eq!(st.status, AgentRunStatus::Idle);
+        let notice = e2.status_notice.expect("handshake should notify status");
+        assert_eq!(notice.old_status, PaneStatus::AiWorking);
+        assert_eq!(notice.new_status, PaneStatus::AiIdle);
+        assert_eq!(
+            notice.cause,
+            Some("Initialized"),
+            "握手收尾必须带非 Stop 成因，避免被当成终端降级路径的完成下降沿"
+        );
+
+        // 同一批次里握手后紧跟着跑完一回合：最终成因仍必须是 `"Stop"`
+        let mut batch_st = new_state(AgentDriverKind::ClaudeStream);
+        let batch_fx = reduce_events_batch(
+            &mut batch_st,
+            vec![
+                DriverEvent::Connecting,
+                DriverEvent::Initialized {
+                    cli_session_id: Some("cli-2".into()),
+                    model: None,
+                    effort: None,
+                    permission_mode: None,
+                    models: vec![],
+                    efforts: vec![],
+                    commands: vec![],
+                    skills: vec![],
+                },
+                DriverEvent::TurnStarted {
+                    turn_id: "t1".into(),
+                    user_submission: None,
+                    now_ms: 1000,
+                },
+                DriverEvent::TurnCompleted {
+                    outcome: TurnOutcome::Completed,
+                    error: None,
+                    cost_usd: None,
+                    now_ms: 2000,
+                },
+            ],
+        );
+        assert_eq!(batch_fx.status_notice.unwrap().cause, Some("Stop"));
+    }
+
+    #[test]
+    fn ungraceful_process_exit_on_idle_session_detaches_without_stop_failure() {
+        let mut st = new_state(AgentDriverKind::AgyAcp);
+        start_turn(&mut st);
+        reduce_event(
+            &mut st,
+            DriverEvent::TurnCompleted {
+                outcome: TurnOutcome::Completed,
+                error: None,
+                cost_usd: None,
+                now_ms: 2000,
+            },
+        );
+        assert_eq!(st.status, AgentRunStatus::Idle);
+        let items_before = st.turns[0].items.len();
+
+        let fx = reduce_event(
+            &mut st,
+            DriverEvent::ProcessExited {
+                graceful: false,
+                exit_code: Some(1),
+                stderr_tail: Some("shared daemon died".into()),
+            },
+        );
+        assert_eq!(st.status, AgentRunStatus::Detached);
+        assert!(st.last_error.is_none(), "空闲会话不标红");
+        assert_eq!(
+            st.turns[0].items.len(),
+            items_before,
+            "不在已完成的旧回合里塞报错"
+        );
+        let notice = fx.status_notice.expect("AiIdle -> Idle notice");
+        assert_eq!(notice.old_status, PaneStatus::AiIdle);
+        assert_eq!(notice.new_status, PaneStatus::Idle);
+        assert_eq!(notice.cause, None, "空闲脱管不发 StopFailure");
+    }
+
+    #[test]
+    fn ungraceful_process_exit_on_working_session_marks_error_and_stop_failure() {
+        let mut st = new_state(AgentDriverKind::AgyAcp);
+        start_turn(&mut st);
+        assert_eq!(st.status, AgentRunStatus::Working);
+
+        let fx = reduce_event(
+            &mut st,
+            DriverEvent::ProcessExited {
+                graceful: false,
+                exit_code: Some(137),
+                stderr_tail: Some("oom".into()),
+            },
+        );
+        assert_eq!(st.status, AgentRunStatus::Error);
+        assert_eq!(st.turns[0].status, TurnStatus::Failed);
+        assert!(st.last_error.is_some());
+        assert!(st.turns[0].items.iter().any(|it| matches!(
+            it,
+            TimelineItem::SystemNotice {
+                notice_kind: NoticeKind::ProcessExited,
+                action: Some(NoticeAction::Retry),
+                ..
+            }
+        )));
+        let notice = fx.status_notice.expect("crash notice");
+        assert_eq!(notice.new_status, PaneStatus::Error);
+        assert_eq!(notice.cause, Some("StopFailure"));
+    }
+
+    #[test]
+    fn ungraceful_process_exit_after_error_preserves_error_and_does_not_repeat_stop_failure() {
+        let mut st = new_state(AgentDriverKind::ClaudeStream);
+        let auth_fx = reduce_event(
+            &mut st,
+            DriverEvent::AuthExpired {
+                message: "token expired".into(),
+            },
+        );
+        assert_eq!(st.status, AgentRunStatus::Error);
+        assert_eq!(auth_fx.status_notice.unwrap().cause, Some("StopFailure"));
+        let items_after_auth = st.turns[0].items.len();
+
+        let exit_fx = reduce_event(
+            &mut st,
+            DriverEvent::ProcessExited {
+                graceful: false,
+                exit_code: Some(1),
+                stderr_tail: Some("unauthorized".into()),
+            },
+        );
+        assert_eq!(st.status, AgentRunStatus::Error);
+        assert!(
+            st.last_error.as_ref().is_some_and(|e| e.auth_required),
+            "不得覆盖 AuthExpired 原错误"
+        );
+        assert_eq!(
+            st.turns[0].items.len(),
+            items_after_auth,
+            "不再追加重复的 ProcessExited 错误条"
+        );
+        assert!(
+            exit_fx.status_notice.is_none(),
+            "已报错的进程退出不再重复触发 StopFailure 响铃"
+        );
     }
 }
