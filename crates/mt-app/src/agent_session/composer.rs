@@ -41,6 +41,7 @@ use crate::i18n::{t, tr};
 use crate::ui;
 use mt_ui::wave::WaveExt as _;
 
+use super::chat_image_cache::{ChatImageFit, ChatImageKey};
 use super::context_ring::{
     render_context_embedded, render_context_popover, render_context_ring_button,
 };
@@ -412,7 +413,7 @@ pub(super) fn render_composer(
         ))
     });
 
-    let attachments_bar = render_attachments_bar(view, tokens, typo, cx);
+    let attachments_bar = render_attachments_bar(view, tokens, typo, window, cx);
     // 提示建议（R1#42）显示着：编辑区右上角给一个 Tab 键帽
     let suggestion_badge = view
         .visible_prompt_suggestion(state, cx)
@@ -1201,10 +1202,15 @@ fn render_inline_pill(
 /// - 图片附件使用 `gpui_component::attachment::Attachment`（56px 方形、`×` 移除、多图左下 `#n` 徽标、
 ///   丢失文件 `Failed` 红框 + 重选重试、点击放大预览）；
 /// - 非图片文件引用渲染轻量胶囊。
+///
+/// 图片只解 56px 方块那么大的一份（`chat_image_cache::ChatImageAsset`，随视图释放）：别给
+/// `AttachmentMedia::src` 传路径——那会走 gpui 的 `img(path)`，粘进来的截图按原图整张解码、
+/// 常驻到进程退出。
 fn render_attachments_bar(
     view: &AgentSessionView,
     tokens: ChatTokens,
     typo: ChatTypography,
+    window: &mut Window,
     cx: &mut Context<AgentSessionView>,
 ) -> Option<gpui::Div> {
     if view.attachments.is_empty() {
@@ -1249,7 +1255,18 @@ fn render_attachments_bar(
 
                         let mut media = AttachmentMedia::new();
                         if exists {
-                            media = media.src(path_buf.clone());
+                            // 竖排无正文的附件卡是 3.5rem 的方块（gpui-component `Size::Medium`
+                            // 的 `height`），图铺满它
+                            let side = window.rem_size() * 3.5;
+                            let key = ChatImageKey::new(
+                                gpui::Resource::Path(std::sync::Arc::from(path_buf.as_path())),
+                                gpui::size(side, side),
+                                ChatImageFit::Cover,
+                                window.scale_factor(),
+                            );
+                            if let Some(Ok(thumb)) = view.chat_images.use_image(&key, window, cx) {
+                                media = media.src(gpui::ImageSource::Render(thumb.image));
+                            }
                         }
                         let mut card = Attachment::new()
                             .id(SharedString::from(format!("agent-img-att-{aidx}")))

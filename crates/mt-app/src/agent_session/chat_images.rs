@@ -7,7 +7,9 @@
 //!   点过的地址进程内记住、之后自动显示；`http` 不在应用里拉，只给「Open in browser」。
 //!   字节经进程级 `PreviewHttpClient`（10s 超时、32MB 上限）拉回。
 //! - 查看器：[`crate::image_lightbox::ImageLightbox`] 加画廊（←/→、「1 / 3」）与复制成 PNG、下载。
-//!   位图取的是时间线里 `img()` 已经解好的同一份（`ImgResourceLoader` 资源缓存），不重新解码。
+//!   时间线里画的是按显示框缩过的那份（[`ChatImageAsset`]），查看器要看原图，另走
+//!   [`ChatFullImage`]：打开 / 翻到时才解，翻走 / 查看器关掉就放（见 `chat_image_cache`）。
+//! - 缩略图（agent 看过的图片、用户附件）：[`ChatImageTile`]，同样只解显示框那么大。
 //!
 //! 批注（Annotate / Notes 面板）没做，见 `docs/plans/b5-progress.md`。
 
@@ -31,11 +33,18 @@ use crate::ui;
 use mt_ui::wave::WaveExt as _;
 
 use super::AgentSessionView;
+use super::chat_image_cache::{
+    ChatFullImage, ChatImageAsset, ChatImageFit, ChatImageKey, natural_size, resource_is_svg,
+};
 use super::icons::{ICON_CHECK, ICON_COPY, ICON_EXTERNAL_LINK, ICON_IMAGE, icon};
 use super::theme::{ChatTokens, ChatTypography};
 
 /// 正文图片的最大显示高度（orca `max-h-96`）。
 const MARKDOWN_IMAGE_MAX_H: f32 = 384.0;
+
+/// 正文图片解码框的宽（逻辑像素）：正文列最宽 960（`ChatContentWidth::Wide`），铺满模式随面板，
+/// 留到 1280；高由 [`MARKDOWN_IMAGE_MAX_H`] 封顶，正常比例的图都是按高缩。
+const MARKDOWN_IMAGE_DECODE_W: f32 = 1280.0;
 
 /// 点过「Load image」的网络图片地址（进程内记住，orca `approveRemoteChatImageUrl`）。
 static APPROVED_REMOTE: LazyLock<Mutex<HashSet<String>>> =
@@ -78,23 +87,61 @@ impl MediaItem {
     }
 
     fn is_svg(&self) -> bool {
-        let name = match &self.resource {
-            Resource::Path(p) => p.to_string_lossy().to_ascii_lowercase(),
-            Resource::Uri(u) => u.to_string().to_ascii_lowercase(),
-            Resource::Embedded(e) => e.to_string().to_ascii_lowercase(),
-        };
-        name.split(['?', '#'])
-            .next()
-            .is_some_and(|n| n.ends_with(".svg"))
+        resource_is_svg(&self.resource)
     }
 }
 
-/// 丢掉资源缓存里这张图的结果（多半是读不出来的那次），下次取图时重新读盘 / 拉取。
+/// 丢掉查看器原图缓存里这张图的结果（多半是读不出来的那次），下次取图时重新读盘 / 拉取。
 fn reread_image(resource: &Resource, cx: &mut App) {
-    cx.remove_asset::<gpui::ImgResourceLoader>(resource);
+    cx.remove_asset::<ChatFullImage>(resource);
     match resource {
         Resource::Path(path) => tracing::info!("[chat-image] 重读图片 {}", path.display()),
         _ => tracing::info!("[chat-image] 重新拉取图片"),
+    }
+}
+
+/// 时间线里的一张缩略图（agent 看过的图片、用户附件）：只解显示框那么大的一份
+/// （[`ChatImageAsset`]），铺满框、溢出裁掉。还在读 / 读不出来时什么都不画，框的底色由外层给。
+///
+/// 别退回 `img(path)`：gpui 的 `img()` 按原图尺寸整张解码、常驻不放（见 `chat_image_cache`）。
+#[derive(IntoElement)]
+pub(super) struct ChatImageTile {
+    view: Entity<AgentSessionView>,
+    resource: Resource,
+    frame: gpui::Size<gpui::Pixels>,
+}
+
+impl ChatImageTile {
+    /// `frame`：缩略图框的逻辑尺寸（与外层容器一致）。
+    pub fn new(
+        view: Entity<AgentSessionView>,
+        path: &std::path::Path,
+        frame: gpui::Size<gpui::Pixels>,
+    ) -> Self {
+        Self {
+            view,
+            resource: Resource::Path(Arc::from(path)),
+            frame,
+        }
+    }
+}
+
+impl RenderOnce for ChatImageTile {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = ChatImageKey::new(
+            self.resource,
+            self.frame,
+            ChatImageFit::Cover,
+            window.scale_factor(),
+        );
+        let images = self.view.read(cx).chat_images.clone();
+        match images.use_image(&key, window, cx) {
+            Some(Ok(data)) => img(ImageSource::Render(data.image))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            _ => div().size_full().into_any_element(),
+        }
     }
 }
 
@@ -107,20 +154,6 @@ fn loading_status() -> SharedString {
 fn unavailable_status(item: &MediaItem) -> SharedString {
     let name = item.name.clone();
     tr!("agentSession", "imagePreviewUnavailable", name = name).into()
-}
-
-/// 位图的原始逻辑尺寸（svg 那条路按 `SMOOTH_SVG_SCALE_FACTOR` 栅格化，除回去；口径同文件预览）。
-fn natural_size(data: &gpui::RenderImage, is_svg: bool) -> gpui::Size<f32> {
-    let scale = if is_svg {
-        gpui::SMOOTH_SVG_SCALE_FACTOR
-    } else {
-        1.0
-    };
-    let size = data.size(0);
-    gpui::size(
-        (size.width.0.max(1) as f32 / scale).max(1.0),
-        (size.height.0.max(1) as f32 / scale).max(1.0),
-    )
 }
 
 /// 正文里一张图片（时间线投影出来的）。
@@ -224,7 +257,7 @@ impl ChatMarkdownImage {
     /// 后来生成了也认），还读不到查看器里画「预览不可用」（orca 灯箱里的 `Preview unavailable`）。
     ///
     /// 带图标、留一圈内边距：只有一两个字的 alt（`b`）光画字只有 9px 宽，很难点中、也很难悬停到。
-    fn missing(&self, resource: Resource, detail: String) -> gpui::AnyElement {
+    fn missing(&self, key: ChatImageKey, detail: String) -> gpui::AnyElement {
         let label = self.image.label();
         let label = if label.trim().is_empty() {
             t("agentSession", "imageFallbackName").to_string()
@@ -255,8 +288,10 @@ impl ChatMarkdownImage {
             .child(div().min_w_0().truncate().child(label))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                // orca 打开灯箱时 `retryKey + 1`：丢掉缓存里的失败结果，重读一次
-                reread_image(&resource, cx);
+                // orca 打开灯箱时 `retryKey + 1`：丢掉缓存里的失败结果，重读一次（正文里画的那份
+                // 与查看器里的原图各是一个缓存条目，两个都丢）
+                cx.remove_asset::<ChatImageAsset>(&key);
+                reread_image(&key.resource, cx);
                 let Some(me) = me.clone() else {
                     return;
                 };
@@ -411,8 +446,15 @@ impl RenderOnce for ChatMarkdownImage {
             }
             ChatImageSrc::Unsupported => return self.unsupported(),
         };
-        let resource = item.resource.clone();
-        let data = match window.use_asset::<gpui::ImgResourceLoader>(&resource, cx) {
+        // 只解显示需要的那么大（高封顶 384，见 `chat_image_cache`）；点开查看器时另解原图
+        let key = ChatImageKey::new(
+            item.resource.clone(),
+            gpui::size(px(MARKDOWN_IMAGE_DECODE_W), px(MARKDOWN_IMAGE_MAX_H)),
+            ChatImageFit::Contain,
+            window.scale_factor(),
+        );
+        let images = self.view.read(cx).chat_images.clone();
+        let data = match images.use_image(&key, window, cx) {
             Some(Ok(data)) => data,
             // 还在读：占一块，免得图到了把下面的正文整个顶下去太多
             None => {
@@ -427,9 +469,10 @@ impl RenderOnce for ChatMarkdownImage {
                     .bg(tokens.muted_bg)
                     .into_any_element();
             }
-            Some(Err(err)) => return self.missing(resource, err.to_string()),
+            Some(Err(err)) => return self.missing(key, err.to_string()),
         };
-        let natural = natural_size(&data, item.is_svg());
+        // 排版按原图尺寸（缩过的位图只决定清晰度）
+        let natural = data.natural;
         let ratio = natural.width / natural.height;
         // 宽：原尺寸、以及高封顶 384 时的宽，取小；列更窄时 `max_w_full` 再压，高随比例走
         let width = natural.width.min(MARKDOWN_IMAGE_MAX_H * ratio);
@@ -460,7 +503,7 @@ impl RenderOnce for ChatMarkdownImage {
             .tip(self.image.label())
             // 框上的选择器是按图定位的 id（B5 E2E 测试用）；「正文里有没有画成图」另挂在图本身上（B6b 测试用）
             .child(
-                img(ImageSource::Render(data))
+                img(ImageSource::Render(data.image))
                     .debug_selector(|| "chat-image-frame".into())
                     .size_full()
                     .object_fit(ObjectFit::Contain),
@@ -605,15 +648,16 @@ impl AgentSessionView {
         self._media_sub = Some(cx.subscribe_in(
             lightbox,
             window,
-            |this: &mut Self, _, event: &ImageLightboxEvent, _window, cx| match event {
-                // 只丢实体，不动正在跑的这条订阅（同文件预览）
+            |this: &mut Self, _, event: &ImageLightboxEvent, window, cx| match event {
+                // 只丢实体，不动正在跑的这条订阅（同文件预览）。原图等实体释放（退场播完）再放，
+                // 见 `open_media_viewer` 里的 `observe_release`
                 ImageLightboxEvent::Dismissed => {
                     this.media_lightbox = None;
                     this.pending_media_nav = None;
                     cx.notify();
                 }
                 ImageLightboxEvent::Navigate(target) => {
-                    this.navigate_media_viewer(*target, true, cx);
+                    this.navigate_media_viewer(*target, true, window, cx);
                 }
                 ImageLightboxEvent::Copied => {
                     this.toast(
@@ -643,10 +687,14 @@ impl AgentSessionView {
     }
 
     /// 打开图片查看器（画廊 = `items`，从第 `index` 张开始）。在点击 / 事件回调里调，**当场就开**：
-    /// 位图从资源缓存里取（`cx.fetch_asset`，与 `img()` 同一份），已经解好就直接看；还在读先画
-    /// 「正在加载图片…」，由 render 订阅资源（[`Self::poll_pending_media`]），到了换上；读不出来画
-    /// 「预览不可用：名字」（orca 灯箱里的 `Preview unavailable`），画廊照样能翻走。
-    /// 缺图那行点了先丢掉缓存里的失败结果再调这里，走的是同一条「重读 → 订阅 → 换上」。
+    /// 原图从查看器自己的资源缓存里取（`cx.fetch_asset::<ChatFullImage>`；时间线里画的是缩过的
+    /// 那份，不能拿来放大看），已经解好就直接看；还在读先画「正在加载图片…」，由 render 订阅资源
+    /// （[`Self::poll_pending_media`]），到了换上；读不出来画「预览不可用：名字」（orca 灯箱里的
+    /// `Preview unavailable`），画廊照样能翻走。缺图那行点了先丢掉缓存里的失败结果再调这里，
+    /// 走的是同一条「重读 → 订阅 → 换上」。
+    ///
+    /// 查看器看着哪张原图记在 `media_full` 上：翻走时放上一张，查看器实体释放（关掉后退场播完）
+    /// 时放最后那张——不放的话每张点开看过的原图都整张常驻。
     ///
     /// ⚠️ 不能在这里调 `window.use_asset`：它只能在 request_layout / prepaint / paint 里调，
     /// 点击回调里调会 debug 断言失败、release 下拿错视图（B5 E2E 点图即崩）。
@@ -665,7 +713,11 @@ impl AgentSessionView {
         // 先清后建（理由见 `ImageLightbox::new`）
         self.media_lightbox = None;
         self._media_sub = None;
-        let fetched = cx.fetch_asset::<gpui::ImgResourceLoader>(&item.resource);
+        let fetched = cx.fetch_asset::<ChatFullImage>(&item.resource);
+        if matches!(fetched, Some(Ok(_))) {
+            // 理由同 `navigate_media_viewer`：查看器读到了，时间线里这张的失败结果一起丢掉
+            self.chat_images.reread_failed(&item.resource, cx);
+        }
         let gallery = LightboxGallery {
             index,
             count: items.len(),
@@ -692,6 +744,24 @@ impl AgentSessionView {
             // 还在读：render 里订阅资源，到了换上图 / 改成「预览不可用」
             self.pending_media_nav = Some(index);
         }
+        let lightbox_id = lightbox.entity_id();
+        let shown = match &fetched {
+            Some(Ok(data)) => Some(data.clone()),
+            _ => None,
+        };
+        self.media_full.show(
+            &lightbox,
+            item.resource.clone(),
+            shown.as_ref(),
+            cx,
+            Some(window),
+        );
+        // 关掉的查看器还要由离场托管层画完退场，等实体真放了再放它看着的原图
+        cx.observe_release(&lightbox, move |this, _, cx| {
+            this.media_full.forget(lightbox_id, cx, None);
+            cx.notify();
+        })
+        .detach();
         self.subscribe_media_lightbox(&lightbox, window, cx);
         self.media_items = items;
         self.media_lightbox = Some(lightbox);
@@ -704,44 +774,78 @@ impl AgentSessionView {
     ///
     /// `reread`：用户翻过来的（不是资源到了的补翻）时，之前读不出来的那张丢掉失败结果重读一次，
     /// 文件后来补上了翻到它也能看到；补翻不再重读，免得读不出来的图来回重读。
-    fn navigate_media_viewer(&mut self, target: usize, reread: bool, cx: &mut Context<Self>) {
+    fn navigate_media_viewer(
+        &mut self,
+        target: usize,
+        reread: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(item) = self.media_items.get(target).cloned() else {
             return;
         };
         let Some(lightbox) = self.media_lightbox.clone() else {
             return;
         };
-        let mut fetched = cx.fetch_asset::<gpui::ImgResourceLoader>(&item.resource);
+        let mut fetched = cx.fetch_asset::<ChatFullImage>(&item.resource);
         if reread && matches!(fetched, Some(Err(_))) {
             reread_image(&item.resource, cx);
-            fetched = cx.fetch_asset::<gpui::ImgResourceLoader>(&item.resource);
+            fetched = cx.fetch_asset::<ChatFullImage>(&item.resource);
         }
         let actions = LightboxActions {
             name: item.name.clone(),
             source: item.local.clone(),
         };
+        let shown = match &fetched {
+            Some(Ok(data)) => Some(data.clone()),
+            _ => None,
+        };
+        // 查看器换图时摘掉上一张的像素格贴图：这里在窗口更新里（窗口被借出），要把它递进去，
+        // 否则 `drop_image(.., None)` 摘不到当前窗口图集里的那份
         match fetched {
             Some(Ok(data)) => {
                 self.pending_media_nav = None;
+                // 查看器读到了：时间线里这张之前读不出来的那份（另一个缓存条目）也重读，
+                // 文件后来补上的，关掉查看器正文里就是图
+                if self.chat_images.reread_failed(&item.resource, cx) {
+                    cx.notify();
+                }
                 let natural = natural_size(&data, item.is_svg());
                 lightbox.update(cx, |lb, cx| {
-                    lb.replace_image(data, natural, !item.is_svg(), target, Some(actions), cx)
+                    lb.replace_image(
+                        data,
+                        natural,
+                        !item.is_svg(),
+                        target,
+                        Some(actions),
+                        window,
+                        cx,
+                    )
                 });
             }
             None => {
                 self.pending_media_nav = Some(target);
                 lightbox.update(cx, |lb, cx| {
-                    lb.show_status(loading_status(), target, Some(actions), cx)
+                    lb.show_status(loading_status(), target, Some(actions), window, cx)
                 });
                 cx.notify();
             }
             Some(Err(_)) => {
                 self.pending_media_nav = None;
                 lightbox.update(cx, |lb, cx| {
-                    lb.show_status(unavailable_status(&item), target, Some(actions), cx)
+                    lb.show_status(unavailable_status(&item), target, Some(actions), window, cx)
                 });
             }
         }
+        // 记下查看器现在看的这张；翻走的那张没有查看器在看了就放（查看器上面刚 notify 过，
+        // 下一帧重画，不会再画到它）
+        self.media_full.show(
+            &lightbox,
+            item.resource.clone(),
+            shown.as_ref(),
+            cx,
+            Some(window),
+        );
     }
 
     /// render 里调：替查看器里还在等的那张图订阅资源（`use_asset` 让资源到了时重画本视图），
@@ -759,17 +863,19 @@ impl AgentSessionView {
             }
         };
         if window
-            .use_asset::<gpui::ImgResourceLoader>(&item.resource, cx)
+            .use_asset::<ChatFullImage>(&item.resource, cx)
             .is_some()
         {
-            cx.defer_in(window, |this, _window, cx| this.retry_pending_media(cx));
+            cx.defer_in(window, |this, window, cx| {
+                this.retry_pending_media(window, cx)
+            });
         }
     }
 
     /// 补换还在等图的那一张（事件上下文；图到了才会走到这里）。
-    fn retry_pending_media(&mut self, cx: &mut Context<Self>) {
+    fn retry_pending_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(target) = self.pending_media_nav.take() {
-            self.navigate_media_viewer(target, false, cx);
+            self.navigate_media_viewer(target, false, window, cx);
         }
     }
 }
@@ -814,6 +920,50 @@ mod tests {
         Arc<AgentSessionManager>,
         AgentSessionId,
     ) {
+        let (store, mgr, id) = prepare(cx, root);
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            AgentSessionView::new(id.clone(), store.clone(), mgr.clone(), window, cx)
+        });
+        (view, vcx, mgr, id)
+    }
+
+    /// 会话视图挂在一个宿主视图下面：宿主撤掉它就是「关标签」—— 视图最后一个强引用没了、真的
+    /// 释放（`on_release`），窗口还在，能看图集。
+    struct Host {
+        child: Option<Entity<AgentSessionView>>,
+    }
+
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().children(self.child.clone())
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn setup_hosted<'a>(
+        cx: &'a mut TestAppContext,
+        root: &std::path::Path,
+    ) -> (
+        Entity<Host>,
+        Entity<AgentSessionView>,
+        &'a mut VisualTestContext,
+        Arc<AgentSessionManager>,
+        AgentSessionId,
+    ) {
+        let (store, mgr, id) = prepare(cx, root);
+        let (host, vcx) = cx.add_window_view(|window, cx| Host {
+            child: Some(cx.new(|cx| {
+                AgentSessionView::new(id.clone(), store.clone(), mgr.clone(), window, cx)
+            })),
+        });
+        let view = host.read_with(&*vcx, |h, _| h.child.clone().unwrap());
+        (host, view, vcx, mgr, id)
+    }
+
+    fn prepare(
+        cx: &mut TestAppContext,
+        root: &std::path::Path,
+    ) -> (Entity<AppStore>, Arc<AgentSessionManager>, AgentSessionId) {
         cx.background_executor.allow_parking();
         cx.update(gpui_component::init);
         cx.update(crate::toast::init);
@@ -837,11 +987,7 @@ mod tests {
             warm_connect: false,
             ephemeral: true,
         });
-        let id = created.id.clone();
-        let (view, vcx) = cx.add_window_view(|window, cx| {
-            AgentSessionView::new(created.id.clone(), store.clone(), mgr.clone(), window, cx)
-        });
-        (view, vcx, mgr, id)
+        (store, mgr, created.id)
     }
 
     fn start_turn(mgr: &Arc<AgentSessionManager>, id: &AgentSessionId, delta: &str) {
@@ -1066,6 +1212,19 @@ mod tests {
             Some((Some(1), true, None)),
             "补上后翻回来：重读一次就能看"
         );
+
+        // 正文里那张也跟着重读了：关掉查看器就是图，不必再点一次缺图行（时间线画的是另一份
+        // 资源，重读查看器那份时要一起丢掉它的失败结果）
+        vcx.simulate_keystrokes("escape");
+        pump(vcx);
+        vcx.background_executor
+            .advance_clock(std::time::Duration::from_secs(2));
+        pump(vcx);
+        assert!(viewer(vcx, &view).is_none());
+        assert!(
+            vcx.debug_bounds("chat-image-missing").is_none(),
+            "正文里的 b 也换成了图"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1103,6 +1262,377 @@ mod tests {
         assert!(
             view.read_with(&*vcx, |v, _| v.media_lightbox.is_some()),
             "点图开查看器"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ─── 内存（2026-12：装机版跑 GUI 会话飙到 1~4 GB）────────────────────
+
+    fn write_big_png(path: &std::path::Path, w: u32, h: u32) {
+        image::RgbaImage::from_pixel(w, h, image::Rgba([200, 100, 50, 255]))
+            .save_with_format(path, image::ImageFormat::Png)
+            .unwrap();
+    }
+
+    fn refresh(vcx: &mut VisualTestContext, view: &Entity<AgentSessionView>) {
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.refresh_rows_now(cx);
+                cx.notify();
+            })
+        });
+        pump(vcx);
+    }
+
+    /// 视图登记过的图：key 与解出来的那份。
+    fn timeline_images(
+        vcx: &mut VisualTestContext,
+        view: &Entity<AgentSessionView>,
+    ) -> Vec<(ChatImageKey, super::super::chat_image_cache::ChatImage)> {
+        let keys = view.read_with(&*vcx, |v, _| v.chat_images.used_keys());
+        keys.into_iter()
+            .map(|key| {
+                let shown = vcx
+                    .update(|_, cx| cx.fetch_asset::<ChatImageAsset>(&key))
+                    .expect("解好了")
+                    .expect("读得出来");
+                (key, shown)
+            })
+            .collect()
+    }
+
+    /// 时间线里登记过的唯一一张图。
+    fn only_timeline_image(
+        vcx: &mut VisualTestContext,
+        view: &Entity<AgentSessionView>,
+    ) -> (ChatImageKey, super::super::chat_image_cache::ChatImage) {
+        let mut all = timeline_images(vcx, view);
+        assert_eq!(all.len(), 1, "只画了一张图");
+        all.remove(0)
+    }
+
+    fn pixel_size(image: &gpui::RenderImage) -> (i32, i32) {
+        let size = image.size(0);
+        (size.width.0, size.height.0)
+    }
+
+    /// 测试窗口的倍率（测试平台是 2）：显示框按它折成设备像素。
+    fn scale_factor(vcx: &mut VisualTestContext) -> f32 {
+        vcx.update(|window, _| window.scale_factor())
+    }
+
+    /// 逻辑尺寸 → 设备像素（与 `ChatImageKey::new` 同一口径：向上取整）。
+    fn dev(vcx: &mut VisualTestContext, w: f32, h: f32) -> (i32, i32) {
+        let s = scale_factor(vcx);
+        ((w * s).ceil() as i32, (h * s).ceil() as i32)
+    }
+
+    fn in_atlas(vcx: &mut VisualTestContext, image: &gpui::RenderImage) -> bool {
+        vcx.update(|window, _| window.has_image_atlas_entry(image))
+    }
+
+    /// 没有哪条路按原图把这张整张解进 gpui 的 `img(path)` 缓存（旧实现就是这么常驻的）。
+    fn no_full_decode(vcx: &mut VisualTestContext, res: &Resource) -> bool {
+        !vcx.update(|_, cx| cx.has_asset::<gpui::ImgResourceLoader>(res))
+    }
+
+    /// agent 用 Read 看过的图（E2E 截图）在运行头下画成 96×72 缩略图：只解缩略图那么大
+    /// （居中裁成框的比例再缩），不再按原图整张常驻。
+    #[gpui::test]
+    fn 看过的图片缩略图只解显示框大小(cx: &mut TestAppContext) {
+        use mt_app_core::agent_session::{ToolCallMeta, ToolStatus};
+        let root = scratch_dir("viewed");
+        let shot = root.join("shot.png");
+        write_big_png(&shot, 1600, 1000);
+        let (view, vcx, mgr, id) = setup(cx, &root);
+        vcx.simulate_resize(gpui::size(px(900.0), px(760.0)));
+        start_turn(&mgr, &id, "先看看截图。");
+        mgr.apply_driver_events_batch(
+            &id,
+            vec![
+                DriverEvent::ToolStarted {
+                    item_id: "tool-1".into(),
+                    name: "Read".into(),
+                    summary: "shot.png".into(),
+                    input_json: "{}".into(),
+                    file_diff: None,
+                    started_at_ms: Some(1100),
+                    parent_tool_use_id: None,
+                },
+                DriverEvent::ToolCompleted {
+                    item_id: "tool-1".into(),
+                    output_text: None,
+                    file_diff: None,
+                    status: ToolStatus::Completed,
+                    exit_code: None,
+                    duration_ms: Some(5),
+                },
+                DriverEvent::ToolMetaUpdated {
+                    item_id: "tool-1".into(),
+                    meta: ToolCallMeta {
+                        output_images: vec![shot.to_string_lossy().into_owned()],
+                        ..Default::default()
+                    },
+                },
+            ],
+        );
+        // 回合还在跑：过程区展开着（结束后默认收起，运行行连缩略图一起不画）
+        refresh(vcx, &view);
+
+        let (key, shown) = only_timeline_image(vcx, &view);
+        assert!(
+            matches!(&key.resource, Resource::Path(p) if p.ends_with("shot.png")),
+            "{:?}",
+            key.resource
+        );
+        assert_eq!(
+            pixel_size(&shown.image),
+            dev(vcx, 96.0, 72.0),
+            "刚好是框那么大"
+        );
+        assert_eq!(shown.natural, gpui::size(1600.0, 1000.0));
+        assert!(in_atlas(vcx, &shown.image), "画出来了");
+        assert!(no_full_decode(vcx, &key.resource));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 用户消息里的图片附件：80×80 方块缩略图只解那么大。
+    #[gpui::test]
+    fn 用户附件缩略图只解显示框大小(cx: &mut TestAppContext) {
+        use mt_app_core::agent_session::MessageAttachment;
+        let root = scratch_dir("attach");
+        let shot = root.join("pasted.png");
+        write_big_png(&shot, 1600, 1000);
+        let (view, vcx, mgr, id) = setup(cx, &root);
+        vcx.simulate_resize(gpui::size(px(900.0), px(760.0)));
+        mgr.apply_driver_events_batch(
+            &id,
+            vec![DriverEvent::TurnStarted {
+                turn_id: "t-1".into(),
+                user_submission: Some(ComposerSubmission {
+                    text: "看这张".into(),
+                    attachments: vec![MessageAttachment::LocalImage {
+                        name: "pasted.png".into(),
+                        path: shot.to_string_lossy().into_owned(),
+                    }],
+                    steer: false,
+                    reply_to: None,
+                }),
+                now_ms: 1000,
+            }],
+        );
+        finish_turn(&mgr, &id);
+        refresh(vcx, &view);
+
+        let (key, shown) = only_timeline_image(vcx, &view);
+        assert_eq!(pixel_size(&shown.image), dev(vcx, 80.0, 80.0));
+        assert!(no_full_decode(vcx, &key.resource));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 输入框附件栏（粘贴 / 拖进来还没发的截图）：56px 方块只解那么大，不走 `img(path)`。
+    #[gpui::test]
+    fn 输入框附件栏缩略图只解显示框大小(cx: &mut TestAppContext) {
+        use mt_app_core::agent_session::MessageAttachment;
+        let root = scratch_dir("draft");
+        let shot = root.join("clip.png");
+        write_big_png(&shot, 1600, 1000);
+        let (view, vcx, _mgr, _id) = setup(cx, &root);
+        vcx.simulate_resize(gpui::size(px(900.0), px(760.0)));
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.attachments.push(MessageAttachment::LocalImage {
+                    name: "clip.png".into(),
+                    path: shot.to_string_lossy().into_owned(),
+                });
+                cx.notify();
+            })
+        });
+        pump(vcx);
+        pump(vcx);
+
+        let (key, shown) = only_timeline_image(vcx, &view);
+        assert!(
+            matches!(&key.resource, Resource::Path(p) if p.ends_with("clip.png")),
+            "{:?}",
+            key.resource
+        );
+        let side = vcx.update(|window, _| f32::from(window.rem_size()) * 3.5);
+        assert_eq!(pixel_size(&shown.image), dev(vcx, side, side));
+        assert!(in_atlas(vcx, &shown.image), "附件卡里画出来了");
+        assert!(no_full_decode(vcx, &key.resource));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 正文图片只解显示框那么大（高封顶 384），排版仍按原图比例；点开查看器另解原图，关掉（退场
+    /// 播完、实体释放）后原图连纹理一起放掉，时间线那份留着。
+    #[gpui::test]
+    fn 正文图片按显示框解码_查看器原图关掉就放(cx: &mut TestAppContext) {
+        let root = scratch_dir("shrink");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        write_big_png(&root.join("out").join("big.png"), 2000, 1200);
+        let (view, vcx, mgr, id) = setup(cx, &root);
+        vcx.simulate_resize(gpui::size(px(900.0), px(760.0)));
+        start_turn(&mgr, &id, "看图：\n\n![big](out/big.png)\n\n完。");
+        finish_turn(&mgr, &id);
+        refresh(vcx, &view);
+
+        let (key, shown) = only_timeline_image(vcx, &view);
+        // 放进 1280×384 的框：正常比例按高缩
+        let h = (384.0 * scale_factor(vcx)).ceil();
+        assert_eq!(
+            pixel_size(&shown.image),
+            ((2000.0 * h / 1200.0).round() as i32, h as i32),
+            "按高 384 缩"
+        );
+        assert_eq!(shown.natural, gpui::size(2000.0, 1200.0));
+        assert!(no_full_decode(vcx, &key.resource));
+        let frame = vcx.debug_bounds("chat-image-frame").expect("画成图");
+        let ratio = f32::from(frame.size.width) / f32::from(frame.size.height);
+        assert!(
+            (ratio - 2000.0 / 1200.0).abs() < 0.05,
+            "框按原图比例：{frame:?}"
+        );
+
+        // 点开查看器：另解原图，整张
+        let res = key.resource.clone();
+        vcx.simulate_click(frame.center(), Modifiers::none());
+        pump(vcx);
+        assert_eq!(viewer(vcx, &view), Some((None, true, None)), "查看器里是图");
+        let full = vcx
+            .update(|_, cx| cx.fetch_asset::<ChatFullImage>(&res))
+            .expect("原图解好了")
+            .expect("读得出来");
+        assert_eq!(pixel_size(&full), (2000, 1200));
+        assert!(in_atlas(vcx, &full), "查看器画出了原图");
+        assert_eq!(
+            view.read_with(&*vcx, |v, _| v.media_full.resources()),
+            vec![res.clone()]
+        );
+
+        // Esc 关掉：退场播完、查看器实体释放后，原图连纹理放掉；时间线里那份还在（标签没关）
+        vcx.simulate_keystrokes("escape");
+        pump(vcx);
+        vcx.background_executor
+            .advance_clock(std::time::Duration::from_secs(2));
+        pump(vcx);
+        assert!(view.read_with(&*vcx, |v, _| v.media_lightbox.is_none()));
+        assert!(
+            view.read_with(&*vcx, |v, _| v.media_full.resources())
+                .is_empty(),
+            "查看器实体释放后不再记着原图"
+        );
+        assert!(
+            !vcx.update(|_, cx| cx.has_asset::<ChatFullImage>(&res)),
+            "原图从缓存里放掉"
+        );
+        assert!(!in_atlas(vcx, &full), "原图的纹理也摘了");
+        assert!(vcx.update(|_, cx| cx.has_asset::<ChatImageAsset>(&key)));
+        assert!(in_atlas(vcx, &shown.image), "时间线那份还在画");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 关标签：会话视图最后一个强引用没了、真的释放，时间线与输入框附件栏里画过的图连缓存带纹理
+    /// 一起放掉（释放挂在视图的 `on_release` 上，这里走真的释放，不手动调）。
+    #[gpui::test]
+    fn 关标签_视图释放后画过的图连纹理一起放(cx: &mut TestAppContext) {
+        use mt_app_core::agent_session::MessageAttachment;
+        let root = scratch_dir("release");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        write_big_png(&root.join("out").join("big.png"), 2000, 1200);
+        let draft = root.join("draft.png");
+        write_big_png(&draft, 1600, 1000);
+        let (host, view, vcx, mgr, id) = setup_hosted(cx, &root);
+        vcx.simulate_resize(gpui::size(px(900.0), px(760.0)));
+        start_turn(&mgr, &id, "看图：\n\n![big](out/big.png)\n\n完。");
+        finish_turn(&mgr, &id);
+        vcx.update(|_, cx| {
+            view.update(cx, |v, _| {
+                v.attachments.push(MessageAttachment::LocalImage {
+                    name: "draft.png".into(),
+                    path: draft.to_string_lossy().into_owned(),
+                })
+            })
+        });
+        refresh(vcx, &view);
+        pump(vcx);
+
+        let images = timeline_images(vcx, &view);
+        assert_eq!(images.len(), 2, "正文一张 + 输入框一张");
+        for (_, shown) in &images {
+            assert!(in_atlas(vcx, &shown.image), "画过、进了图集");
+        }
+
+        let weak = view.downgrade();
+        drop(view);
+        vcx.update(|_, cx| {
+            host.update(cx, |h, cx| {
+                h.child = None;
+                cx.notify();
+            })
+        });
+        pump(vcx);
+        // 实体的引用数在重画时归零，`on_release` 要到下一次 flush 才跑
+        vcx.update(|_, _| {});
+        assert!(weak.upgrade().is_none(), "视图确实释放了（没有别处强持有）");
+        for (key, shown) in &images {
+            assert!(
+                !vcx.update(|_, cx| cx.has_asset::<ChatImageAsset>(key)),
+                "缓存条目放掉：{:?}",
+                key.resource
+            );
+            assert!(
+                !in_atlas(vcx, &shown.image),
+                "纹理也摘了：{:?}",
+                key.resource
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 查看器画廊翻页：翻走的那张原图连纹理当场放，只留正在看的那张。
+    #[gpui::test]
+    fn 查看器翻页时放掉翻走的原图(cx: &mut TestAppContext) {
+        let (root, view, vcx) = three_image_reply(cx, "flip");
+        let key = view.read_with(&*vcx, |v, _| {
+            v.cached_rows
+                .iter()
+                .rev()
+                .find(|r| {
+                    matches!(
+                        r,
+                        super::super::timeline::TimelineRow::AssistantMessage { .. }
+                    )
+                })
+                .map(|r| mt_app_core::agent_session::KeyedRow::row_key(r).to_string())
+                .unwrap()
+        });
+        let first: &'static str = Box::leak(format!("{key}-seg1-img-0").into_boxed_str());
+        let a = vcx.debug_bounds(first).expect("第一张画成图");
+        vcx.simulate_click(a.center(), Modifiers::none());
+        pump(vcx);
+        assert_eq!(viewer(vcx, &view), Some((Some(0), true, None)));
+        let held = view.read_with(&*vcx, |v, _| v.media_full.resources());
+        assert_eq!(held.len(), 1);
+        let res_a = held[0].clone();
+        assert!(
+            matches!(&res_a, Resource::Path(p) if p.ends_with("a.png")),
+            "{res_a:?}"
+        );
+        // （4×3 的小图在查看器里放大到像素格档，画的是像素格贴图不是原图本身，这里不看图集）
+
+        // 翻到第二张（读不出来）：第一张的原图放掉，只记着正在看的这张
+        vcx.simulate_keystrokes("right");
+        pump(vcx);
+        assert!(
+            !vcx.update(|_, cx| cx.has_asset::<ChatFullImage>(&res_a)),
+            "翻走的那张放掉"
+        );
+        let held = view.read_with(&*vcx, |v, _| v.media_full.resources());
+        assert_eq!(held.len(), 1);
+        assert!(
+            matches!(&held[0], Resource::Path(p) if p.ends_with("b.png")),
+            "{held:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
