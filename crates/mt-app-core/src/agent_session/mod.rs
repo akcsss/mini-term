@@ -26,6 +26,7 @@ pub mod message_links;
 pub mod model;
 pub mod model_catalog;
 pub mod new_rows;
+pub mod pane_preview;
 pub mod presentation;
 pub mod prompt_suggestion;
 mod prompts;
@@ -67,6 +68,7 @@ pub use message_links::*;
 pub use model::*;
 pub use model_catalog::*;
 pub use new_rows::*;
+pub use pane_preview::*;
 pub use presentation::*;
 pub use prompt_suggestion::*;
 pub use prompts::*;
@@ -76,7 +78,7 @@ pub use reducer::{
     classify_error_notice, classify_tool_category, coalesce_driver_events, effective_notice_action,
     reconcile_interrupted_on_load, reduce_event, reduce_events_batch,
 };
-pub use row_diff::{KeyedRow, RowDiff, diff_keyed_rows};
+pub use row_diff::{KeyedRow, RowDiff, RowPatch, diff_keyed_rows, plan_row_patch};
 pub use session_context::{build_handoff_context, session_context_for_copy};
 pub use session_preset::*;
 pub use skill_catalog::*;

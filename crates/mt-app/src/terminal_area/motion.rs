@@ -12,9 +12,10 @@ use super::*;
 // - **状态记录**([`TabSwap`] / [`AreaSwap`]):render 里对比上一帧的
 //   「谁在台上」,变了就记一条带方向与序号的过渡、起一只到点摘除的计时器。
 //   出场层只在记录在场时渲染 —— 没切换就零包装,也不会因为重挂而误播;
-// - **画法**:relative + overflow_hidden 的壳里放两个 absolute 全尺寸层
-//   (出场层画旧内容、进场层画新内容),各自补间 `left`(容器宽度的分数,
-//   [`push_enter_x`] / [`push_exit_x`]),`with_animation` 的 id 带序号。
+// - **画法**:relative + overflow_hidden 的壳里放两个 absolute 全尺寸匿名层
+//   (出场层画旧内容、进场层画新内容),各自按单一 `Transition` 进度定位 `left`
+//   (容器宽度的分数,[`push_enter_x`] / [`push_exit_x`]),不带 `ElementId`,
+//   避免改变子树元素状态路径。
 //
 // ⚠️ 三条红线:
 // 1. **零尺寸变化** —— margin/宽高类补间会让 pane 内容框逐帧变宽窄,
@@ -33,8 +34,6 @@ use super::*;
 
 /// 分屏进场的滑入偏移(新格子从右滑到位;它没有「旧内容」,不走 push)。
 pub(super) const SWAP_SLIDE_PX: f32 = 14.0;
-/// 叶内切 tab 的换场时长(比整块略快,切 tab 是高频操作;规格 `TERMINAL_SWAP`)。
-pub(super) const TAB_SWAP_MS: u64 = mt_ui::motion::TERMINAL_SWAP.duration.as_millis() as u64;
 
 /// 分屏进场滑入这一帧的偏移量。**纯函数**,单测钉在这上面:终点必须精确归零,
 /// 残留半像素会让终端内容永久错位半格。
@@ -241,14 +240,17 @@ pub(super) fn leaf_drawn_recently(drawn_gen: u64, current_gen: u64) -> bool {
 }
 
 /// 叶内切 tab 的一次 push 过渡。
+///
+/// 与 [`AreaSwap`] 同构：由单一 [`mt_ui::motion::Transition`] 驱动进度并在播完后由 render
+/// 自动收掉，匿名 `div` 定位不带 `ElementId`，进场 / 退场 / 回到稳态都不改变子树的元素状态路径
+/// （避免破坏子视图内部的 `window.use_keyed_state`）。
 pub(super) struct TabSwap {
-    pub(super) seq: u64,
     /// `+1.0` = 目标在右侧(新内容从右推入、旧内容向左推出);`-1.0` 反之。
     pub(super) dir: f32,
     /// 出场层要画的旧 pane。`None` = 旧 pane 已不在本组(关掉了 / 拖走了),只播进场。
     pub(super) old_pane_id: Option<String>,
-    /// 到点摘除出场层(丢句柄即取消)。
-    pub(super) _timer: Task<()>,
+    /// 单一过渡时钟（规格 `TERMINAL_SWAP`）。
+    pub(super) transition: mt_ui::motion::Transition,
 }
 
 /// 整块内容(面板切换 / 最大化开合)的一次换场。折叠条上换铺满组是瞬切,不进这里。
@@ -316,15 +318,16 @@ pub(super) enum AreaExitSrc {
 impl TerminalArea {
     /// 叶内切 tab 的方向性 push 过渡检测(见文件头「换场」注释)。
     ///
-    /// **必须在借出 store 之前调** —— 要改 `self`、还要 spawn 计时器,两样都要
-    /// `&mut`。返回的是本帧要画的那一场过渡(拷成 owned:store 马上要长借)。
+    /// **必须在借出 store 之前调** —— 要改 `self`、还要驱动过渡请求动画帧。
+    /// 返回的是本帧要画的那一场过渡 `(dir, progress, old_pane_id)`(拷成 owned:store 马上要长借)。
     pub(super) fn note_leaf_tab_swap(
         &mut self,
         leaf_id: &str,
         panes: &[PaneState],
         active_id: &str,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<(u64, f32, Option<String>)> {
+    ) -> Option<(f32, f32, Option<String>)> {
         let animations_enabled = self.animations_enabled(cx);
         let now_gen = self.render_gen;
         let new_idx = panes.iter().position(|p| p.id == active_id);
@@ -339,29 +342,16 @@ impl TerminalArea {
                     // 不起过渡(也把可能在飞的收掉)
                     self.tab_swaps.remove(leaf_id);
                 } else if let Some((dir, keeps_old)) = swap {
-                    self.swap_seq += 1;
-                    let seq = self.swap_seq;
-                    let lid = leaf_id.to_string();
-                    let timer = cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(TAB_SWAP_MS))
-                            .await;
-                        let _ = this.update(cx, |area: &mut TerminalArea, cx| {
-                            if area.tab_swaps.get(&lid).is_some_and(|s| s.seq == seq) {
-                                area.tab_swaps.remove(&lid);
-                                cx.notify();
-                            }
-                        });
-                    });
                     self.tab_swaps.insert(
                         leaf_id.to_string(),
                         TabSwap {
-                            seq,
                             dir,
                             // 旧 pane 已不在本组(被 × 掉 / 拖去别的组):实体要么已回收、
                             // 要么正画在别的组里 —— 出场层一律不画,只播进场
                             old_pane_id: keeps_old.then_some(old),
-                            _timer: timer,
+                            transition: mt_ui::motion::Transition::new(
+                                mt_ui::motion::TERMINAL_SWAP,
+                            ),
                         },
                     );
                 } else {
@@ -411,6 +401,6 @@ impl TerminalArea {
         }
         self.tab_swaps
             .get(leaf_id)
-            .map(|s| (s.seq, s.dir, s.old_pane_id.clone()))
+            .map(|s| (s.dir, s.transition.drive(window), s.old_pane_id.clone()))
     }
 }

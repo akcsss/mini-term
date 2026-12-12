@@ -22,7 +22,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::diff::DiffState;
-use gpui_component::text::{TextView, TextViewStyle};
+use gpui_component::text::TextViewStyle;
 use mt_app_core::agent_session::chat_layout::TRANSCRIPT_COLUMN_PAD_PX;
 use mt_app_core::agent_session::{
     AgentRunStatus, AgentThreadState, CompactionSizes, InlineFileDiff, InteractionRecord,
@@ -56,10 +56,10 @@ use super::icons::{
 use super::interaction::{render_awaiting_input_row, render_interaction_record};
 use super::md_memo::{PathLinks, session_markdown};
 use super::message_rows::{
-    CompactionState, MessageStyles, compaction_sizes_text, render_activity_line,
-    render_assistant_message, render_compaction_row, render_divider_row, render_forked_from_row,
-    render_info_event_notice, render_notice_row, render_reasoning_entry, render_turn_status_bar,
-    render_user_bubble,
+    CompactionState, MessageStyles, cached_text_view, compaction_sizes_text,
+    finish_markdown_element, render_activity_line, render_assistant_message, render_compaction_row,
+    render_divider_row, render_forked_from_row, render_info_event_notice, render_notice_row,
+    render_reasoning_entry, render_turn_status_bar, render_user_bubble,
 };
 use super::pulse::{breathe, pulse_curve, spin_icon};
 use super::theme::{ChatTokens, ChatTypography};
@@ -1515,8 +1515,10 @@ pub(super) fn row_top_gap(ix: usize, compact_top: bool) -> gpui::Pixels {
 
 /// 渲染一行要用到的视图级上下文（一帧一份）。
 pub(super) struct RowEnv<'a> {
-    /// 查找打开期间各段正文改用的自管 `TextViewState`（按 `TextView` id），挂区间高亮用（R5#4）。
-    pub find_states: &'a HashMap<SharedString, Entity<gpui_base::TextViewState>>,
+    /// 视图级 Markdown `TextViewState` 缓存（主时间线开启，子代理 sheet 传 `None` 走独立渲染）。
+    pub markdown_cache: Option<&'a super::markdown_cache::MarkdownCacheHandle>,
+    /// 主内容列可用宽度（px），供首次异步解析期的保守占位高度估算使用。
+    pub markdown_content_width_px: f32,
     pub cwd: &'a Path,
     pub tokens: ChatTokens,
     pub typo: ChatTypography,
@@ -1546,7 +1548,7 @@ pub(super) fn render_row(
     search_match: Option<bool>,
     env: &RowEnv<'_>,
     view: Entity<AgentSessionView>,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     let RowEnv {
         cwd,
@@ -1715,6 +1717,7 @@ pub(super) fn render_row(
             search_match,
             env,
             view,
+            cx,
         ),
 
         TimelineRow::TurnStatusBar {
@@ -1776,8 +1779,11 @@ pub(super) fn render_row(
             expanded,
             copied_msg_id,
             diff_cache,
+            env.markdown_cache,
+            env.markdown_content_width_px,
             env.link_ctx,
             view,
+            cx,
         ),
 
         TimelineRow::SubagentSummary {
@@ -1794,8 +1800,11 @@ pub(super) fn render_row(
             tokens,
             typo,
             expanded,
-            text_style,
+            &env.md.body,
+            env.markdown_cache,
+            env.markdown_content_width_px,
             view,
+            cx,
         ),
 
         TimelineRow::AwaitingInput {
@@ -2480,11 +2489,14 @@ fn render_work_log(
     expanded: &HashSet<String>,
     copied_msg_id: Option<&str>,
     diff_cache: &HashMap<String, (Entity<DiffState>, usize)>,
+    markdown_cache: Option<&super::markdown_cache::MarkdownCacheHandle>,
+    markdown_content_width_px: f32,
     link_ctx: &std::sync::Arc<super::message_rows::MessageLinkCtx>,
     view: Entity<AgentSessionView>,
+    cx: &mut App,
 ) -> AnyElement {
     let faint = tokens.text_subtle;
-    let members = |view: Entity<AgentSessionView>| {
+    let members = |view: Entity<AgentSessionView>, cx: &mut App| {
         entries
             .iter()
             .enumerate()
@@ -2499,8 +2511,11 @@ fn render_work_log(
                     expanded,
                     copied_msg_id,
                     diff_cache,
+                    markdown_cache,
+                    markdown_content_width_px,
                     link_ctx,
                     view.clone(),
+                    cx,
                 )
             })
             .collect::<Vec<_>>()
@@ -2516,7 +2531,7 @@ fn render_work_log(
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .children(members(view)),
+                .children(members(view, cx)),
         )
         .into_any_element();
     }
@@ -2644,7 +2659,7 @@ fn render_work_log(
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        .children(members(view.clone())),
+                        .children(members(view.clone(), cx)),
                 )
             }),
     )
@@ -2664,8 +2679,11 @@ fn render_subagent_summary_row(
     tokens: ChatTokens,
     typo: ChatTypography,
     expanded: &HashSet<String>,
-    text_style: &TextViewStyle,
+    md_style: &gpui_base::TextViewStyle,
+    markdown_cache: Option<&super::markdown_cache::MarkdownCacheHandle>,
+    markdown_content_width_px: f32,
     view: Entity<AgentSessionView>,
+    cx: &mut App,
 ) -> AnyElement {
     let faint = tokens.text_subtle;
     if let [single] = subagents {
@@ -2675,7 +2693,17 @@ fn render_subagent_summary_row(
                 .w_full()
                 .pt(row_top_gap(ix, compact_top))
                 .child(render_subagent_event_row(
-                    single, now_ms, ix, tokens, typo, expanded, text_style, view,
+                    single,
+                    now_ms,
+                    ix,
+                    tokens,
+                    typo,
+                    expanded,
+                    md_style,
+                    markdown_cache,
+                    markdown_content_width_px,
+                    view,
+                    cx,
                 )),
         )
         .into_any_element();
@@ -2775,8 +2803,11 @@ fn render_subagent_summary_row(
                                 tokens,
                                 typo,
                                 expanded,
-                                text_style,
+                                md_style,
+                                markdown_cache,
+                                markdown_content_width_px,
                                 view.clone(),
+                                cx,
                             )
                         })),
                 )
@@ -2838,8 +2869,11 @@ fn render_subagent_event_row(
     tokens: ChatTokens,
     typo: ChatTypography,
     expanded: &HashSet<String>,
-    text_style: &TextViewStyle,
+    md_style: &gpui_base::TextViewStyle,
+    markdown_cache: Option<&super::markdown_cache::MarkdownCacheHandle>,
+    markdown_content_width_px: f32,
     view: Entity<AgentSessionView>,
+    cx: &mut App,
 ) -> AnyElement {
     let faint = tokens.text_subtle;
     let sub_key = format!("sub:{}", sub.id);
@@ -2937,14 +2971,19 @@ fn render_subagent_event_row(
                 div()
                     .text_size(typo.body_size())
                     .text_color(tokens.text_body)
-                    .child(
-                        TextView::markdown(
+                    .child({
+                        let truncated = SharedString::from(truncate_display(&sub.output_preview, 4000));
+                        let (tv, min_h) = cached_text_view(
                             SharedString::from(format!("sub-result-{}", sub.id)),
-                            SharedString::from(truncate_display(&sub.output_preview, 4000)),
-                        )
-                        .style(text_style.clone())
-                        .selectable(true),
-                    )
+                            &truncated,
+                            markdown_cache,
+                            (markdown_content_width_px - 20.0).max(200.0),
+                            typo,
+                            cx,
+                        );
+                        let tv = tv.style(md_style.clone()).selectable(true);
+                        finish_markdown_element(tv, min_h)
+                    })
                     .into_any_element()
             };
             el.child(
@@ -3036,8 +3075,11 @@ fn render_work_log_entry(
     expanded: &HashSet<String>,
     copied_msg_id: Option<&str>,
     diff_cache: &HashMap<String, (Entity<DiffState>, usize)>,
+    markdown_cache: Option<&super::markdown_cache::MarkdownCacheHandle>,
+    markdown_content_width_px: f32,
     link_ctx: &std::sync::Arc<super::message_rows::MessageLinkCtx>,
     view: Entity<AgentSessionView>,
+    cx: &mut App,
 ) -> AnyElement {
     let entry_id = entry.id().to_string();
     let is_detail_open = expanded.contains(&entry_id);
@@ -3061,8 +3103,11 @@ fn render_work_log_entry(
             tokens,
             typo,
             is_detail_open,
+            markdown_cache,
+            markdown_content_width_px,
             link_ctx,
             view,
+            cx,
         ),
 
         WorkLogEntry::TaskList {

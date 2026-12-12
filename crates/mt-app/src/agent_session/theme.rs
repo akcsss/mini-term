@@ -161,7 +161,7 @@ impl ChatTypography {
 /// 原生聊天全套配色 token。
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ChatTokens {
+pub(crate) struct ChatTokens {
     pub is_dark: bool,
     pub has_bg_art: bool,
     /// 主画布底色：暗色 fg 5% 轻混入，亮色即背景（透明背景下不叠实底）。
@@ -763,7 +763,7 @@ impl ChatTokens {
 
 /// 推导 token 用到的主题源色。
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ThemeSources {
+pub(crate) struct ThemeSources {
     pub fg: Hsla,
     pub bg: Hsla,
     pub accent: Hsla,

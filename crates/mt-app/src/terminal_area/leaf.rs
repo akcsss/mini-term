@@ -78,12 +78,14 @@ impl LeafBody {
 pub(super) fn leaf_body_layer(
     body: Option<LeafBody>,
     exit_body: Option<LeafBody>,
-    tab_swap: Option<&(u64, f32, Option<String>)>,
+    tab_swap: Option<&(f32, f32, Option<String>)>,
 ) -> AnyElement {
     match body {
         Some(entity) => match tab_swap {
-            Some((seq, dir, _old)) => {
-                let (seq, dir) = (*seq, *dir);
+            Some((dir, progress, _old)) => {
+                let (dir, progress) = (*dir, *progress);
+                // 匿名 div 不带 ElementId：进场 / 退场 / 过渡结束回到稳态都不改变子树的
+                // GlobalElementId 状态路径（与 `AreaSwap` / `wrap_pane_enter` 同口径）。
                 div()
                     .size_full()
                     .relative()
@@ -92,29 +94,21 @@ pub(super) fn leaf_body_layer(
                         div()
                             .absolute()
                             .top_0()
+                            .left(gpui::relative(push_exit_x(dir, progress)))
                             .w_full()
                             .h_full()
                             .child(old_entity.into_swap_element())
                             // 正在推出的旧内容不接点击与悬停
                             .child(div().absolute().inset_0().occlude())
-                            .with_animation(
-                                gpui::SharedString::from(format!("tab-exit-{seq}")),
-                                mt_ui::motion::TERMINAL_SWAP.animation(),
-                                move |el, delta| el.left(gpui::relative(push_exit_x(dir, delta))),
-                            )
                     }))
                     .child(
                         div()
                             .absolute()
                             .top_0()
+                            .left(gpui::relative(push_enter_x(dir, progress)))
                             .w_full()
                             .h_full()
-                            .child(entity.into_swap_element())
-                            .with_animation(
-                                gpui::SharedString::from(format!("tab-enter-{seq}")),
-                                mt_ui::motion::TERMINAL_SWAP.animation(),
-                                move |el, delta| el.left(gpui::relative(push_enter_x(dir, delta))),
-                            ),
+                            .child(entity.into_swap_element()),
                     )
                     .into_any_element()
             }
@@ -722,7 +716,7 @@ impl TerminalArea {
         let tab_swap = if self.rendering_exit {
             None
         } else {
-            self.note_leaf_tab_swap(leaf_id, panes, &active.id, cx)
+            self.note_leaf_tab_swap(leaf_id, panes, &active.id, window, cx)
         };
 
         // 冷恢复的 GUI Agent 会话 tab 首次渲染时懒建视图实体并缓存进 AppStore::agent_views

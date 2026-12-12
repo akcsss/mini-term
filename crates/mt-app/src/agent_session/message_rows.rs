@@ -29,8 +29,8 @@ use mt_app_core::agent_session::{
     AGENT_PASTE_FILE_PREFIX, AGENT_PASTE_FOLDER, CompactionSizes, MessageAttachment,
     MessageTimeLabel, NoticeAction, NoticeKind, NoticeLevel, ReplyQuote, TurnStatus,
     USER_MESSAGE_COLLAPSED_HEIGHT_PX, classify_message_time, clipboard_line_endings,
-    format_message_time_full, format_token_count_short, format_turn_elapsed, month_short_en,
-    reply_quote_first_line, should_collapse_user_message,
+    estimate_pending_markdown_height, format_message_time_full, format_token_count_short,
+    format_turn_elapsed, month_short_en, reply_quote_first_line, should_collapse_user_message,
 };
 use mt_ui::tooltip::TooltipExt as _;
 
@@ -352,6 +352,41 @@ fn landing_ring(
     })
 }
 
+/// 从视图级 Markdown 缓存取托管 `TextView`；若尚在首次异步解析中，返回保守占位高度，
+/// 防止首帧 `TextView` 坍缩成 0px 导致列表倒推闪现顶部内容。
+pub(super) fn cached_text_view(
+    id: SharedString,
+    text: &SharedString,
+    cache: Option<&super::markdown_cache::MarkdownCacheHandle>,
+    content_width_px: f32,
+    typo: ChatTypography,
+    cx: &mut App,
+) -> (gpui_base::TextView, Option<f32>) {
+    match cache {
+        Some(cache) => {
+            let (state, pending) = cache.ensure(&id, text, cx);
+            let min_h = pending.then(|| {
+                estimate_pending_markdown_height(
+                    text.as_str(),
+                    content_width_px,
+                    typo.body_size().as_f32(),
+                    typo.body_line_height().as_f32(),
+                )
+            });
+            (gpui_base::TextView::new(&state), min_h)
+        }
+        None => (gpui_base::TextView::markdown(id, text.clone()), None),
+    }
+}
+
+/// 如有首次异步解析占位高度，用匿名 `div` 套一层 `min_h`（不带 `ElementId`，不影响子树路径）。
+pub(super) fn finish_markdown_element(tv: gpui_base::TextView, min_h: Option<f32>) -> AnyElement {
+    match min_h {
+        Some(h) if h > 0.0 => div().w_full().min_h(px(h)).child(tv).into_any_element(),
+        _ => tv.into_any_element(),
+    }
+}
+
 // ─────────────────────────────── 助手正文 ───────────────────────────────
 
 /// 一条助手正文（orca `NativeChatAssistantMessageRow`）：整段 Markdown + 可选的回合操作行。
@@ -369,7 +404,7 @@ pub(super) fn render_assistant_message(
     search_match: Option<bool>,
     env: &RowEnv<'_>,
     view: Entity<AgentSessionView>,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     let tokens = env.tokens;
     let typo = env.typo;
@@ -381,27 +416,32 @@ pub(super) fn render_assistant_message(
         env.md.body.clone()
     };
     let group = SharedString::from(format!("asst-msg-{message_id}"));
-    let markdown = |id: SharedString, text: SharedString| {
-        // 查找打开期间改用自管 state（挂区间高亮，R5#4）
-        match env.find_states.get(&id) {
-            Some(state) => gpui_base::TextView::new(state),
-            None => gpui_base::TextView::markdown(id, text),
-        }
-        .style(style.clone())
-        // 数学公式（R3#41）：`$…$` / `$$…$$`
-        .markdown_extensions(super::math::MATH_EXTENSIONS.clone())
-        .selectable(true)
-        .motion(stream_motion())
-        .code_block_actions(session_code_block_actions(
-            env.code_feedback,
-            scope,
-            tokens,
-            Some(group.clone()),
-        ))
-        .on_link_click({
-            let link_ctx = env.link_ctx.clone();
-            move |href, ev, window, cx| open_message_link(href, ev, &link_ctx, window, cx)
-        })
+    let markdown = |id: SharedString, text: &SharedString, cx: &mut App| -> AnyElement {
+        let (tv, min_h) = cached_text_view(
+            id,
+            text,
+            env.markdown_cache,
+            env.markdown_content_width_px,
+            typo,
+            cx,
+        );
+        let tv = tv
+            .style(style.clone())
+            // 数学公式（R3#41）：`$…$` / `$$…$$`
+            .markdown_extensions(super::math::MATH_EXTENSIONS.clone())
+            .selectable(true)
+            .motion(stream_motion())
+            .code_block_actions(session_code_block_actions(
+                env.code_feedback,
+                scope,
+                tokens,
+                Some(group.clone()),
+            ))
+            .on_link_click({
+                let link_ctx = env.link_ctx.clone();
+                move |href, ev, window, cx| open_message_link(href, ev, &link_ctx, window, cx)
+            });
+        finish_markdown_element(tv, min_h)
     };
     // 有独占一行的图片：文字段与图片组交替（R3#20），否则整段一个 TextView
     let body = match segments {
@@ -412,8 +452,7 @@ pub(super) fn render_assistant_message(
             .children(segments.iter().enumerate().map(|(i, seg)| {
                 match seg {
                     RowSegment::Markdown(text) => {
-                        markdown(SharedString::from(format!("{key}-seg{i}")), text.clone())
-                            .into_any_element()
+                        markdown(SharedString::from(format!("{key}-seg{i}")), text, cx)
                     }
                     RowSegment::Images(images) => super::chat_images::render_image_group(
                         &format!("{key}-seg{i}"),
@@ -425,11 +464,7 @@ pub(super) fn render_assistant_message(
                     RowSegment::Mermaid { code, fence } => super::chat_images::render_mermaid(
                         &format!("{key}-seg{i}"),
                         code,
-                        markdown(
-                            SharedString::from(format!("{key}-seg{i}-src")),
-                            fence.clone(),
-                        )
-                        .into_any_element(),
+                        markdown(SharedString::from(format!("{key}-seg{i}-src")), fence, cx),
                         tokens,
                         typo,
                         view.clone(),
@@ -437,7 +472,7 @@ pub(super) fn render_assistant_message(
                 }
             }))
             .into_any_element(),
-        None => markdown(SharedString::from(key.to_string()), content.clone()).into_any_element(),
+        None => markdown(SharedString::from(key.to_string()), content, cx),
     };
 
     let menu_target = MessageMenuTarget {
@@ -784,6 +819,7 @@ pub(super) fn render_user_bubble(
     search_match: Option<bool>,
     env: &RowEnv<'_>,
     view: Entity<AgentSessionView>,
+    cx: &mut App,
 ) -> AnyElement {
     let tokens = env.tokens;
     let typo = env.typo;
@@ -844,19 +880,24 @@ pub(super) fn render_user_bubble(
                 .text_color(tokens.user_bubble_text)
                 .child({
                     let md_id = SharedString::from(format!("user-md-{key}"));
-                    // 查找打开期间改用自管 state（挂区间高亮，R5#4）
-                    match env.find_states.get(&md_id) {
-                        Some(state) => gpui_base::TextView::new(state),
-                        None => gpui_base::TextView::markdown(md_id, content.clone()),
-                    }
-                    .style(env.md.user.clone())
-                    .selectable(true)
-                    .on_link_click({
-                        let link_ctx = env.link_ctx.clone();
-                        move |href, ev, window, cx| {
-                            open_message_link(href, ev, &link_ctx, window, cx)
-                        }
-                    })
+                    let (tv, min_h) = cached_text_view(
+                        md_id,
+                        content,
+                        env.markdown_cache,
+                        (env.markdown_content_width_px * 0.8).max(200.0),
+                        typo,
+                        cx,
+                    );
+                    let tv = tv
+                        .style(env.md.user.clone())
+                        .selectable(true)
+                        .on_link_click({
+                            let link_ctx = env.link_ctx.clone();
+                            move |href, ev, window, cx| {
+                                open_message_link(href, ev, &link_ctx, window, cx)
+                            }
+                        });
+                    finish_markdown_element(tv, min_h)
                 }),
         )
         .when(!is_expanded, |el| {
@@ -2110,8 +2151,11 @@ pub(super) fn render_reasoning_entry(
     tokens: ChatTokens,
     typo: ChatTypography,
     is_open: bool,
+    markdown_cache: Option<&super::markdown_cache::MarkdownCacheHandle>,
+    markdown_content_width_px: f32,
     link_ctx: &std::sync::Arc<MessageLinkCtx>,
     view: Entity<AgentSessionView>,
+    cx: &mut App,
 ) -> AnyElement {
     let faint = tokens.text_subtle;
     let has_text = !text.trim().is_empty();
@@ -2186,21 +2230,28 @@ pub(super) fn render_reasoning_entry(
                 .text_size(typo.body_size())
                 .line_height(typo.body_line_height())
                 .text_color(faint)
-                .child(
-                    gpui_base::TextView::markdown(
+                .child({
+                    let truncated = SharedString::from(truncate_display(text, 20_000));
+                    let (tv, min_h) = cached_text_view(
                         SharedString::from(format!("think-md-{entry_id}")),
-                        SharedString::from(truncate_display(text, 20_000)),
-                    )
-                    .style(message_markdown_style(tokens, typo, faint, true))
-                    .selectable(true)
-                    .motion(stream_motion())
-                    .on_link_click({
-                        let link_ctx = link_ctx.clone();
-                        move |href, ev, window, cx| {
-                            open_message_link(href, ev, &link_ctx, window, cx)
-                        }
-                    }),
-                ),
+                        &truncated,
+                        markdown_cache,
+                        (markdown_content_width_px - 22.0).max(200.0),
+                        typo,
+                        cx,
+                    );
+                    let tv = tv
+                        .style(message_markdown_style(tokens, typo, faint, true))
+                        .selectable(true)
+                        .motion(stream_motion())
+                        .on_link_click({
+                            let link_ctx = link_ctx.clone();
+                            move |href, ev, window, cx| {
+                                open_message_link(href, ev, &link_ctx, window, cx)
+                            }
+                        });
+                    finish_markdown_element(tv, min_h)
+                }),
         )
     });
     div()
