@@ -5,6 +5,7 @@
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global};
 
+use mt_service::notify::SoundCooldown;
 pub use mt_service::notify::{
     DoneTracker, NotifyPrefs, PaneRef, StatusTransition, ToastKind, pick_attention_target,
     pick_badge_target,
@@ -24,6 +25,20 @@ impl EventEmitter<FlashRequested> for AlertHub {}
 struct GlobalAlertHub(Entity<AlertHub>);
 impl Global for GlobalAlertHub {}
 
+/// `deliver_app_alert` 专用的短窗口响铃合并闸（设置页「试听」直接调 [`play_sound`]，不走这里）。
+///
+/// 存在 GPUI `Global` 中：主线程独占、无观察者不触发重绘，且每个 `#[gpui::test]` 的
+/// `TestAppContext` 天然隔离。
+#[derive(Default)]
+struct GlobalSoundCooldown {
+    gate: SoundCooldown,
+    #[cfg(test)]
+    played: usize,
+    #[cfg(test)]
+    coalesced: usize,
+}
+impl Global for GlobalSoundCooldown {}
+
 /// 初始化 App 级提醒广播中心（须在任何窗口打开与 AI 事件泵启动之前调用）。
 pub fn init_alert_hub(cx: &mut App) -> Entity<AlertHub> {
     let hub = cx.new(|_| AlertHub);
@@ -40,14 +55,35 @@ pub fn alert_hub(cx: &App) -> Option<Entity<AlertHub>> {
 /// 仅任务栏闪烁经 [`AlertHub`] 转发给当前活着的窗口。
 pub fn deliver_app_alert(alert: PendingAlert, cx: &mut App) {
     if alert.plan.sound {
-        // 每响一声记一行：完成与待确认放同一个声音，几声挨得近就听成「莫名其妙的一连串」，
-        // 排查时按 `[alert]` grep，逐声对上来源 pane、状态迁移与成因
-        tracing::info!(
-            "[alert] 响铃 {} project={}",
-            alert.origin,
-            alert.project_name
-        );
-        play_sound(alert.sound_path.as_deref());
+        let state = cx.default_global::<GlobalSoundCooldown>();
+        match state.gate.try_acquire(std::time::Instant::now()) {
+            Ok(()) => {
+                #[cfg(test)]
+                {
+                    state.played += 1;
+                }
+                // 每响一声记一行：完成与待确认放同一个声音，几声挨得近就听成「莫名其妙的一连串」，
+                // 排查时按 `[alert]` grep，逐声对上来源 pane、状态迁移与成因
+                tracing::info!(
+                    "[alert] 响铃 {} project={}",
+                    alert.origin,
+                    alert.project_name
+                );
+                play_sound(alert.sound_path.as_deref());
+            }
+            Err(elapsed) => {
+                #[cfg(test)]
+                {
+                    state.coalesced += 1;
+                }
+                tracing::info!(
+                    "[alert] 响铃已合并(距上次 {}ms) {} project={}",
+                    elapsed.as_millis(),
+                    alert.origin,
+                    alert.project_name
+                );
+            }
+        }
     }
     if alert.plan.flash
         && let Some(hub) = alert_hub(cx)
@@ -151,7 +187,12 @@ fn encode_wav_mono16(samples: &[i16], sample_rate: u32) -> Vec<u8> {
 /// 那是肉眼可见的 17 帧卡顿;而且它只有方波、没有音量与包络。
 ///
 /// 已知偏差:自定义音只认 `.wav`(旧版走浏览器 `Audio`,mp3/ogg 都能放)。
-#[cfg(windows)]
+///
+/// ⚠️ 单测（`cfg(test)`）下必须静默：`cargo test -p mt-app` 会并发跑几十个构造
+/// `AppStore::git_test_store` 的 GPUI 单测，其中的 `agent_event_pump` 会触发
+/// `deliver_app_alert`；此前测试二进制在 Windows 上直调 `PlaySoundW(SND_ASYNC)`，
+/// 每次跑单测都会对着扬声器连环「嘀嘀嘀」。
+#[cfg(all(windows, not(test)))]
 pub fn play_sound(custom_path: Option<&str>) {
     use windows::Win32::Media::Audio::{
         PlaySoundW, SND_ASYNC, SND_FILENAME, SND_MEMORY, SND_NODEFAULT,
@@ -196,14 +237,14 @@ pub fn play_sound(custom_path: Option<&str>) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub fn play_sound(_custom_path: Option<&str>) {}
 
 /// 任务栏闪烁。等价于旧版的 `requestUserAttention(Informational)`。
 ///
 /// `FLASHW_TIMERNOFG` = 一直闪到窗口被切到前台为止;窗口已经在前台时这一调用
 /// 自然什么都不做,不必自己再判一次焦点。
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub fn flash_taskbar(window: &gpui::Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
@@ -233,7 +274,7 @@ pub fn flash_taskbar(window: &gpui::Window) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub fn flash_taskbar(_window: &gpui::Window) {}
 
 #[cfg(test)]
@@ -369,5 +410,63 @@ mod wave_tests {
         let b = notification_wave();
         assert_eq!(a.as_ptr(), b.as_ptr());
         assert_eq!(a, build_notification_wave().as_slice());
+    }
+
+    /// 连续落地的提醒只放行首声响铃、合并 1 秒内的连响，但任务栏闪烁等其它通道照常派发。
+    #[gpui::test]
+    fn 连续提醒合并本地响铃但不吞其它通道(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use mt_app_core::tree::PaneStatus;
+        use mt_service::notify::AlertPlan;
+
+        use crate::store::{AlertOrigin, AlertSource};
+
+        let flashes = Rc::new(Cell::new(0usize));
+        let flashes_sub = Rc::clone(&flashes);
+        let _sub = cx.update(|cx| {
+            let hub = init_alert_hub(cx);
+            cx.subscribe(&hub, move |_, _: &FlashRequested, _| {
+                flashes_sub.set(flashes_sub.get() + 1);
+            })
+        });
+
+        let make_alert = |pane: &str| PendingAlert {
+            plan: AlertPlan {
+                sound: true,
+                flash: true,
+                toast: None,
+                mark_needs_attention: false,
+                remote: None,
+            },
+            project_name: "mini-term".into(),
+            project_id: "p1".into(),
+            sound_path: None,
+            remote: None,
+            origin: AlertOrigin {
+                source: AlertSource::AgentSession,
+                pane_id: pane.into(),
+                agent: Some("Antigravity".into()),
+                old_status: PaneStatus::AiWorking,
+                new_status: PaneStatus::Error,
+                old_attention: false,
+                cause: Some("StopFailure".into()),
+            },
+        };
+
+        cx.update(|cx| {
+            deliver_app_alert(make_alert("agent:a"), cx);
+            deliver_app_alert(make_alert("agent:b"), cx);
+            deliver_app_alert(make_alert("agent:c"), cx);
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let gate = cx.global::<GlobalSoundCooldown>();
+            assert_eq!(gate.played, 1, "同毫秒内的 3 条崩溃提醒只响 1 声");
+            assert_eq!(gate.coalesced, 2, "其余 2 声被合并记账");
+        });
+        assert_eq!(flashes.get(), 3, "响铃合并不得阻断任务栏闪烁等其它通道");
     }
 }

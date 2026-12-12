@@ -16,8 +16,56 @@
 //! 与「跳到下一个待办」,判据(看窗口焦点)原样保留 —— 托盘补上时不必再改这里。
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use mt_app_core::tree::PaneStatus;
+
+/// 连续提示音的固定合并窗口：大于内置双音总长（280ms），同时吸收共享进程崩溃
+/// 或多 pane 并发限流在 1 秒内叠在一起的 `StopFailure` 连响，避免 `PlaySoundW(SND_ASYNC)`
+/// 彼此打断听成急促的「嘀嘀嘀」。
+///
+/// 只管本地提示音播放，不影响状态灯、完成账本、Toast、任务栏闪烁、远程通知与移动端 `doneSeq`；
+/// 设置页「试听」也不经过这个窗口。
+pub const ALERT_SOUND_COOLDOWN: Duration = Duration::from_secs(1);
+
+/// 提示音播放的固定窗口节流器。
+///
+/// 只有真正放行发声时才更新 `last_played`，被合并掉的响铃**不**顺延窗口，
+/// 避免持续密集事件把后续提醒无限期静音。
+#[derive(Clone, Debug)]
+pub struct SoundCooldown {
+    window: Duration,
+    last_played: Option<Instant>,
+}
+
+impl Default for SoundCooldown {
+    fn default() -> Self {
+        Self::new(ALERT_SOUND_COOLDOWN)
+    }
+}
+
+impl SoundCooldown {
+    pub const fn new(window: Duration) -> Self {
+        Self {
+            window,
+            last_played: None,
+        }
+    }
+
+    /// 尝试在 `now` 时刻放行一次响铃：
+    /// - 首次或距上次**实际响铃**已达 `window`：记录 `now` 并返回 `Ok(())`；
+    /// - 仍在冷却期内：不推进窗口，返回 `Err(距上次实际响铃的间隔)`（供日志记录）。
+    pub fn try_acquire(&mut self, now: Instant) -> Result<(), Duration> {
+        if let Some(prev) = self.last_played {
+            let elapsed = now.saturating_duration_since(prev);
+            if elapsed < self.window {
+                return Err(elapsed);
+            }
+        }
+        self.last_played = Some(now);
+        Ok(())
+    }
+}
 
 /// hook 事件名里唯一表示「这一轮任务真的做完了」的成因。
 ///
@@ -1085,5 +1133,249 @@ mod tests {
             false,
         )];
         assert_eq!(pick_badge_target(rework, &order, is_unread), None);
+    }
+
+    #[test]
+    fn 响铃冷却窗口合并急促连响且到期后恢复() {
+        let mut gate = SoundCooldown::new(Duration::from_millis(1000));
+        let t0 = Instant::now();
+
+        assert_eq!(gate.try_acquire(t0), Ok(()), "首次应放行");
+        assert_eq!(
+            gate.try_acquire(t0 + Duration::from_millis(5)),
+            Err(Duration::from_millis(5)),
+            "共享进程崩溃几毫秒内的后续响铃应合并"
+        );
+        assert_eq!(
+            gate.try_acquire(t0 + Duration::from_millis(750)),
+            Err(Duration::from_millis(750)),
+            "1 秒内多 pane 限流连响也应合并"
+        );
+        assert_eq!(
+            gate.try_acquire(t0 + Duration::from_millis(999)),
+            Err(Duration::from_millis(999))
+        );
+        // 固定窗口（不因被合并而顺延）：到 t0 + 1000ms 即放行
+        assert_eq!(
+            gate.try_acquire(t0 + Duration::from_millis(1000)),
+            Ok(()),
+            "固定窗口到期后恢复放行"
+        );
+        assert_eq!(
+            gate.try_acquire(t0 + Duration::from_millis(1200)),
+            Err(Duration::from_millis(200)),
+            "新窗口从上次实际响铃起算"
+        );
+        assert_eq!(gate.try_acquire(t0 + Duration::from_millis(2500)), Ok(()));
+    }
+
+    /// 真实 reducer + 真实 DoneTracker 端到端回归：GUI 会话握手（Connecting → Initialized）
+    /// 不得触发完成提醒、不推移动端 doneSeq、不打未看绿点；真正跑完一回合照常提醒。
+    #[test]
+    fn gui_会话握手完成不触发完成提醒_真回合完成照常提醒() {
+        use mt_app_core::agent_session::{
+            AgentDriverKind, AgentSessionId, AgentThreadState, DriverEvent, TurnOutcome,
+            reduce_event,
+        };
+
+        let mut st = AgentThreadState::new(
+            AgentSessionId("s-handshake".into()),
+            "proj-a".into(),
+            AgentDriverKind::AgyAcp,
+            std::path::PathBuf::from("."),
+            None,
+            0,
+        );
+        let mut done = DoneTracker::default();
+        let prefs = NotifyPrefs {
+            sound: true,
+            flash: true,
+            popup: true,
+            remote: true,
+        };
+        let pane_id = "agent:s-handshake";
+
+        let apply_notice =
+            |done: &mut DoneTracker,
+             notice: Option<mt_app_core::agent_session::StatusChangeNotice>| {
+                notice.map(|n| {
+                    done.apply(
+                        &StatusTransition {
+                            pane_id,
+                            old_status: n.old_status,
+                            new_status: n.new_status,
+                            old_attention: n.old_attention,
+                            cause: n.cause,
+                            window_focused: false,
+                            pane_focused: false,
+                            project_active: false,
+                        },
+                        &prefs,
+                    )
+                })
+            };
+
+        // 1. 握手：Connecting → Initialized
+        let e1 = reduce_event(&mut st, DriverEvent::Connecting);
+        if let Some(plan) = apply_notice(&mut done, e1.status_notice) {
+            assert!(plan.is_empty(), "Connecting 不该提醒: {plan:?}");
+        }
+        let e2 = reduce_event(
+            &mut st,
+            DriverEvent::Initialized {
+                cli_session_id: Some("cli-1".into()),
+                model: None,
+                effort: None,
+                permission_mode: None,
+                models: vec![],
+                efforts: vec![],
+                commands: vec![],
+                skills: vec![],
+            },
+        );
+        let handshake_plan = apply_notice(&mut done, e2.status_notice).unwrap_or_default();
+        assert!(
+            handshake_plan.is_empty(),
+            "握手完成不是回合完成，不得响铃/闪任务栏/弹 toast/推远程: {handshake_plan:?}"
+        );
+        assert_eq!(done.completion_count(pane_id), 0, "doneSeq 不得 +1");
+        assert!(!done.is_unseen(pane_id), "新空页签不得打未看绿点");
+        assert_eq!(done.unread_count(), 0);
+
+        // 2. 真实回合：TurnStarted → TurnCompleted(Completed)
+        let e3 = reduce_event(
+            &mut st,
+            DriverEvent::TurnStarted {
+                turn_id: "t1".into(),
+                user_submission: None,
+                now_ms: 1000,
+            },
+        );
+        let _ = apply_notice(&mut done, e3.status_notice);
+        let e4 = reduce_event(
+            &mut st,
+            DriverEvent::TurnCompleted {
+                outcome: TurnOutcome::Completed,
+                error: None,
+                cost_usd: None,
+                now_ms: 2000,
+            },
+        );
+        let real_plan = apply_notice(&mut done, e4.status_notice).expect("real turn notice");
+        assert!(real_plan.sound && real_plan.flash);
+        assert_eq!(real_plan.toast, Some(ToastKind::Completion));
+        assert_eq!(real_plan.remote, Some(ToastKind::Completion));
+        assert_eq!(done.completion_count(pane_id), 1);
+    }
+
+    /// 共享进程崩溃（如 agy acp / codex app-server 意外退出）：只有正在跑任务的会话触发
+    /// StopFailure 待确认提醒，其它已空闲的页签静默脱管、不跟着群响。
+    #[test]
+    fn 共享进程崩溃时仅在途会话触发待确认_空闲会话静默脱管() {
+        use mt_app_core::agent_session::{
+            AgentDriverKind, AgentSessionId, AgentThreadState, DriverEvent, TurnOutcome,
+            reduce_event,
+        };
+
+        let make = |id: &str| {
+            AgentThreadState::new(
+                AgentSessionId(id.into()),
+                "proj-a".into(),
+                AgentDriverKind::AgyAcp,
+                std::path::PathBuf::from("."),
+                None,
+                0,
+            )
+        };
+        let mut working = make("working");
+        reduce_event(
+            &mut working,
+            DriverEvent::TurnStarted {
+                turn_id: "t1".into(),
+                user_submission: None,
+                now_ms: 1000,
+            },
+        );
+
+        let mut idle_a = make("idle-a");
+        reduce_event(
+            &mut idle_a,
+            DriverEvent::TurnStarted {
+                turn_id: "t1".into(),
+                user_submission: None,
+                now_ms: 1000,
+            },
+        );
+        reduce_event(
+            &mut idle_a,
+            DriverEvent::TurnCompleted {
+                outcome: TurnOutcome::Completed,
+                error: None,
+                cost_usd: None,
+                now_ms: 2000,
+            },
+        );
+
+        let mut idle_b = make("idle-b");
+        reduce_event(&mut idle_b, DriverEvent::Connecting);
+        reduce_event(
+            &mut idle_b,
+            DriverEvent::Initialized {
+                cli_session_id: Some("c2".into()),
+                model: None,
+                effort: None,
+                permission_mode: None,
+                models: vec![],
+                efforts: vec![],
+                commands: vec![],
+                skills: vec![],
+            },
+        );
+
+        let mut done = DoneTracker::default();
+        let prefs = NotifyPrefs {
+            sound: true,
+            flash: true,
+            popup: true,
+            remote: true,
+        };
+        let crash = || DriverEvent::ProcessExited {
+            graceful: false,
+            exit_code: Some(1),
+            stderr_tail: Some("segfault".into()),
+        };
+
+        let mut sound_panes = Vec::new();
+        for (pane_id, st) in [
+            ("agent:working", &mut working),
+            ("agent:idle-a", &mut idle_a),
+            ("agent:idle-b", &mut idle_b),
+        ] {
+            let fx = reduce_event(st, crash());
+            if let Some(n) = fx.status_notice {
+                let plan = done.apply(
+                    &StatusTransition {
+                        pane_id,
+                        old_status: n.old_status,
+                        new_status: n.new_status,
+                        old_attention: n.old_attention,
+                        cause: n.cause,
+                        window_focused: false,
+                        pane_focused: false,
+                        project_active: false,
+                    },
+                    &prefs,
+                );
+                if plan.sound {
+                    sound_panes.push(pane_id);
+                }
+            }
+        }
+
+        assert_eq!(
+            sound_panes,
+            vec!["agent:working"],
+            "只有正在跑任务的会话触发 StopFailure 响铃，空闲页签静默脱管"
+        );
     }
 }
