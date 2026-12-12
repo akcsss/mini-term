@@ -14,7 +14,7 @@ const fn u(v: f32) -> f32 {
 const STROKE: f32 = 1.35 / 16.0;
 const STROKE_THIN: f32 = 1.2 / 16.0;
 
-pub(super) fn icon(shapes: &'static [Shape], size: f32, color: Hsla) -> VectorIcon {
+pub(crate) fn icon(shapes: &'static [Shape], size: f32, color: Hsla) -> VectorIcon {
     VectorIcon::new(shapes, px(size)).ink(color)
 }
 
@@ -100,14 +100,14 @@ pub(crate) const ICON_SPARKLE: &[Shape] = &[Shape::line(
 )];
 
 /// 对勾。
-pub(super) const ICON_CHECK: &[Shape] = &[Shape::line(
+pub(crate) const ICON_CHECK: &[Shape] = &[Shape::line(
     Ink::Current,
     STROKE,
     Geom::Polyline(&[(u(3.2), u(8.2)), (u(6.5), u(11.5)), (u(12.8), u(4.8))]),
 )];
 
 /// 叉号（失败/关闭）。
-pub(super) const ICON_CLOSE: &[Shape] = &[
+pub(crate) const ICON_CLOSE: &[Shape] = &[
     Shape::line(
         Ink::Current,
         STROKE,
@@ -171,7 +171,7 @@ pub(super) const ICON_STOP: &[Shape] = &[Shape::fill(
 )];
 
 /// 图片框（附加剪贴板图片）。
-pub(super) const ICON_IMAGE: &[Shape] = &[
+pub(crate) const ICON_IMAGE: &[Shape] = &[
     Shape::line(
         Ink::Current,
         STROKE_THIN,
@@ -204,7 +204,7 @@ pub(super) const ICON_IMAGE: &[Shape] = &[
 ];
 
 /// 差异对比（+/- 文档）。
-pub(super) const ICON_DIFF: &[Shape] = &[
+pub(crate) const ICON_DIFF: &[Shape] = &[
     Shape::line(
         Ink::Current,
         STROKE_THIN,
@@ -352,7 +352,7 @@ pub(super) const ICON_WRAP: &[Shape] = &[
 ];
 
 /// 推理大脑轮廓（推理块图标）。
-pub(super) const ICON_BRAIN: &[Shape] = &[
+pub(crate) const ICON_BRAIN: &[Shape] = &[
     Shape::line(
         Ink::Current,
         STROKE_THIN,
@@ -613,7 +613,7 @@ const fn prompt_lucide_dot(x24: f32, y24: f32) -> Shape {
 const SHIELD_OUTLINE: &str = "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z";
 
 /// Lucide `shield-question`（审批卡标题、未决记录）。
-pub(super) const ICON_SHIELD_QUESTION: &[Shape] = &[
+pub(crate) const ICON_SHIELD_QUESTION: &[Shape] = &[
     prompt_lucide_path(SHIELD_OUTLINE),
     prompt_lucide_path("M9.1 9a3 3 0 0 1 5.82 1c0 2-3 3-3 3"),
     prompt_lucide_dot(12.0, 17.0),
@@ -646,7 +646,7 @@ pub(super) const ICON_SQUARE_TERMINAL: &[Shape] = &[
 ];
 
 /// Lucide `message-circle-question`（提问卡头部）。
-pub(super) const ICON_MESSAGE_QUESTION: &[Shape] = &[
+pub(crate) const ICON_MESSAGE_QUESTION: &[Shape] = &[
     prompt_lucide_path("M7.9 20A9 9 0 1 0 4 16.1L2 22Z"),
     prompt_lucide_path("M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"),
     prompt_lucide_dot(12.0, 17.0),
@@ -761,12 +761,12 @@ pub(super) const ICON_PLUG: &[Shape] = &[
 ];
 
 /// Lucide `wrench`（其它工具 / 混合运行，orca `other`）。
-pub(super) const ICON_WRENCH: &[Shape] = &[tool_lucide_path(
+pub(crate) const ICON_WRENCH: &[Shape] = &[tool_lucide_path(
     "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
 )];
 
 /// Lucide `list-checks`（任务清单）。
-pub(super) const ICON_LIST_CHECKS: &[Shape] = &[
+pub(crate) const ICON_LIST_CHECKS: &[Shape] = &[
     tool_lucide_path("m3 17 2 2 4-4"),
     tool_lucide_path("m3 7 2 2 4-4"),
     tool_lucide_path("M13 6h8"),
@@ -817,14 +817,14 @@ pub(super) const ICON_MINIMIZE: &[Shape] = &[
 ];
 
 /// Lucide `circle-alert`（错误通知 / 压缩失败）。
-pub(super) const ICON_CIRCLE_ALERT: &[Shape] = &[
+pub(crate) const ICON_CIRCLE_ALERT: &[Shape] = &[
     tool_lucide_path(LUCIDE_CIRCLE),
     tool_lucide_path("M12 8v4"),
     tool_lucide_path("M12 16h.01"),
 ];
 
 /// Lucide `triangle-alert`（警告通知）。
-pub(super) const ICON_TRIANGLE_ALERT: &[Shape] = &[
+pub(crate) const ICON_TRIANGLE_ALERT: &[Shape] = &[
     tool_lucide_path("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"),
     tool_lucide_path("M12 9v4"),
     tool_lucide_path("M12 17h.01"),
@@ -967,7 +967,7 @@ pub(super) const ICON_GRIP_VERTICAL: &[Shape] = &[
 ];
 
 /// Lucide `paperclip`（拖拽遮罩）。
-pub(super) const ICON_PAPERCLIP: &[Shape] = &[tool_lucide_path(
+pub(crate) const ICON_PAPERCLIP: &[Shape] = &[tool_lucide_path(
     "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48",
 )];
 
@@ -1014,7 +1014,7 @@ pub(super) const ICON_IMAGE_OFF: &[Shape] = &[
 ];
 
 /// 运行头 / 工具行图标（orca `NATIVE_CHAT_TOOL_ICON_NAMES`）。
-pub(super) fn run_category_icon(
+pub(crate) fn run_category_icon(
     category: mt_app_core::agent_session::RunCategory,
 ) -> &'static [Shape] {
     use mt_app_core::agent_session::RunCategory;
@@ -1033,7 +1033,7 @@ pub(super) fn run_category_icon(
 }
 
 /// 按工具类别取对应的 14px 单色矢量图标（§5.3 完整 10 类）。
-pub(super) fn tool_category_icon(category: ToolCategory) -> &'static [Shape] {
+pub(crate) fn tool_category_icon(category: ToolCategory) -> &'static [Shape] {
     // orca `NATIVE_CHAT_TOOL_ICON_NAMES`：读=eye、编辑=pencil、命令=square-terminal、MCP=plug、
     // 计划=list-checks、其它=wrench
     match category {
@@ -1088,7 +1088,7 @@ pub(super) const ICON_EXTERNAL_LINK: &[Shape] = &[
 ];
 
 /// Lucide `goal`（目标横幅 / Goal 芯片）。
-pub(super) const ICON_GOAL: &[Shape] = &[
+pub(crate) const ICON_GOAL: &[Shape] = &[
     tool_lucide_path("M12 13V2l8 4-8 4"),
     tool_lucide_path("M20.561 10.222a9 9 0 1 1-12.55-5.29"),
     tool_lucide_path("M8.002 9.997a5 5 0 1 0 8.9 2.02"),

@@ -45,7 +45,7 @@ pub(super) fn run_clause_text(clause: RunClause, live: bool) -> String {
 }
 
 /// 运行头标题（单条命令即命令本身，否则按语言组句）。
-pub(super) fn run_headline_text(headline: &RunHeadline, live: bool) -> String {
+pub(crate) fn run_headline_text(headline: &RunHeadline, live: bool) -> String {
     match headline {
         RunHeadline::Command(cmd) => cmd.clone(),
         RunHeadline::Clauses(clauses) => {
@@ -62,7 +62,7 @@ pub(super) fn run_headline_text(headline: &RunHeadline, live: bool) -> String {
 }
 
 /// 运行头右侧「· 1 failed, 2 interrupted」（不含前导点）。
-pub(super) fn run_call_counts_text(failed: usize, interrupted: usize) -> Option<String> {
+pub(crate) fn run_call_counts_text(failed: usize, interrupted: usize) -> Option<String> {
     let mut parts = Vec::new();
     if failed > 0 {
         parts.push(tr!("agentSession", "runFailedCount", count = failed));
@@ -77,7 +77,7 @@ pub(super) fn run_call_counts_text(failed: usize, interrupted: usize) -> Option<
     (!parts.is_empty()).then(|| parts.join(if is_zh() { "，" } else { ", " }))
 }
 
-pub(super) fn tool_row_verb_text(verb: ToolRowVerb) -> &'static str {
+pub(crate) fn tool_row_verb_text(verb: ToolRowVerb) -> &'static str {
     let key = match verb {
         ToolRowVerb::Running => "toolVerbRunning",
         ToolRowVerb::Ran => "toolVerbRan",

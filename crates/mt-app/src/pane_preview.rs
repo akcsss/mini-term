@@ -34,18 +34,32 @@
 //! ([`mt_ui::motion::LIST_REFLOW`])。移开整片目标才收起。
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, IntoElement, ParentElement, Pixels, Point, Size, Styled, Window,
-    div, prelude::FluentBuilder, px, size,
+    AnyElement, App, Bounds, Div, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point,
+    SharedString, Size, Styled, Window, div, prelude::FluentBuilder, px, relative, size,
 };
-use mt_app_core::agent_session::{AgentRunStatus, AgentSessionId, TimelineItem};
+use mt_app_core::agent_session::{
+    AgentPanePreviewSnapshot, AgentRunStatus, AgentSessionId, ApprovalPreviewKind,
+    LiveActivityPreview, PendingPreview, PreviewDensity, PreviewDiffStats, PreviewEntry,
+    PreviewFooter, RunCategory, ToolStatus, TurnStatus, build_agent_pane_preview,
+    format_run_duration_secs, format_tool_duration, format_turn_elapsed,
+};
 use mt_terminal::TerminalEmulator;
-use mt_ui::icons::{AiVendor, BrandIcon};
+use mt_ui::icons::{AiVendor, BrandIcon, StatusDot, StatusKind};
 use mt_ui::{MiniTerminalElement, TerminalStyle, TerminalTheme};
 
-use crate::i18n::t;
+use crate::agent_session::icons::{
+    ICON_BRAIN, ICON_CHECK, ICON_CIRCLE_ALERT, ICON_CLOSE, ICON_DIFF, ICON_GOAL, ICON_IMAGE,
+    ICON_LIST_CHECKS, ICON_MESSAGE_QUESTION, ICON_PAPERCLIP, ICON_SHIELD_QUESTION,
+    ICON_TRIANGLE_ALERT, icon, run_category_icon, tool_category_icon,
+};
+use crate::agent_session::theme::ChatTokens;
+use crate::agent_session::tool_words::{
+    run_call_counts_text, run_headline_text, tool_row_verb_text,
+};
+use crate::i18n::{t, tr};
 use crate::popover_reveal::{Chrome, RevealFrameState, RevealState, ShadowMode};
 use crate::store::AppStore;
 use crate::tree::{PaneState, SplitDirection, SplitNode, StatusLight};
@@ -114,14 +128,11 @@ pub fn split_child_sizes(total: f32, sizes: &[f64], count: usize, gap: f32) -> V
 
 // ─── 快照 ────────────────────────────────────────────────────────
 
-/// GUI Agent 会话在悬停缩略图里的只读摘要快照。
+/// GUI Agent 会话在悬停缩略图里的只读微缩对话快照。
 #[derive(Clone)]
 pub struct AgentPanePreview {
-    pub driver_label: &'static str,
-    pub status_label: &'static str,
-    pub turn_count: usize,
-    pub last_user: Option<String>,
-    pub last_assistant: Option<String>,
+    pub snapshot: AgentPanePreviewSnapshot,
+    pub chat_contrast: u32,
 }
 
 /// 一个微缩格子要画的东西。渲染前从 store 抠出来 —— `store.read(cx)` 的借用
@@ -203,92 +214,19 @@ pub fn snapshot_layout(
     }
 }
 
-/// 折叠连续空白并按字符上限截断，供缩略图单行/两行摘要使用。
-fn preview_snippet(raw: &str, max_chars: usize) -> Option<String> {
-    let mut out = String::new();
-    let mut count = 0usize;
-    let mut prev_space = true;
-    let mut truncated = false;
-    for ch in raw.chars() {
-        let is_ws = ch.is_whitespace();
-        if is_ws {
-            if !prev_space {
-                if count >= max_chars {
-                    truncated = true;
-                    break;
-                }
-                out.push(' ');
-                count += 1;
-                prev_space = true;
-            }
-            continue;
-        }
-        if count >= max_chars {
-            truncated = true;
-            break;
-        }
-        out.push(ch);
-        count += 1;
-        prev_space = false;
-    }
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut s = trimmed.to_string();
-    if truncated {
-        s.push('…');
-    }
-    Some(s)
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn snapshot_agent_preview(store: &AppStore, id: &AgentSessionId) -> Option<AgentPanePreview> {
     let state = store.agent_manager().snapshot(id)?;
-    let status_label = match state.status {
-        AgentRunStatus::Detached => t("agentSession", "statusDetached"),
-        AgentRunStatus::Connecting => t("agentSession", "statusConnecting"),
-        AgentRunStatus::Idle => t("agentSession", "statusIdle"),
-        AgentRunStatus::Working => t("agentSession", "statusWorking"),
-        AgentRunStatus::Stopping => t("agentSession", "statusStopping"),
-        AgentRunStatus::Error => t("agentSession", "statusError"),
-    };
-    let mut last_user = None;
-    let mut last_assistant = None;
-    for turn in state.turns.iter().rev() {
-        for item in turn.items.iter().rev() {
-            match item {
-                TimelineItem::UserMessage { text, .. } if last_user.is_none() => {
-                    last_user = preview_snippet(text, 96);
-                }
-                // 子代理的正文不是主回复，预览只取主线
-                TimelineItem::AssistantText {
-                    markdown,
-                    parent_tool_use_id: None,
-                    ..
-                } if last_assistant.is_none() => {
-                    last_assistant = preview_snippet(markdown, 180);
-                }
-                TimelineItem::ToolCall { name, summary, .. } if last_assistant.is_none() => {
-                    let line = if summary.trim().is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{name}: {summary}")
-                    };
-                    last_assistant = preview_snippet(&line, 140);
-                }
-                _ => {}
-            }
-        }
-        if last_user.is_some() && last_assistant.is_some() {
-            break;
-        }
-    }
+    let snapshot = build_agent_pane_preview(&state, now_unix_ms());
     Some(AgentPanePreview {
-        driver_label: state.driver.label(),
-        status_label,
-        turn_count: state.turns.len(),
-        last_user,
-        last_assistant,
+        snapshot,
+        chat_contrast: store.chat_contrast(),
     })
 }
 
@@ -334,82 +272,19 @@ pub fn snapshot_pane(
 
 // ─── 渲染 ────────────────────────────────────────────────────────
 
-/// 终端画面本体(GUI 会话画只读摘要卡;缺终端时是「未启动」占位)。`area` 是这一格的实际像素尺寸。
-fn mini_screen(info: &MiniPaneInfo, style: &TerminalStyle, area: Size<Pixels>) -> AnyElement {
+/// 终端画面本体(GUI 会话画微缩对话画布;缺终端时是「未启动」占位)。
+///
+/// `has_overlay_label_bar`:
+/// - `false`（Tab 悬浮单卡）：顶部无覆盖条，贴顶 0 留白渲染紧凑会话头；
+/// - `true`（项目列表拼图 `mini_pane`）：顶部已有 20px `label_bar`，让出顶边并省略重复头部。
+fn mini_screen(
+    info: &MiniPaneInfo,
+    style: &TerminalStyle,
+    area: Size<Pixels>,
+    has_overlay_label_bar: bool,
+) -> AnyElement {
     if let Some(preview) = info.agent_preview.as_ref() {
-        let mut body = div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .pt(px(22.0))
-            .px(px(10.0))
-            .pb(px(8.0))
-            .overflow_hidden()
-            .bg(ui::bg_terminal())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(ui::font_px(10.0))
-                    .text_color(ui::text_muted())
-                    .child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(3.0))
-                            .bg(ui::bg_surface())
-                            .border_1()
-                            .border_color(ui::border_subtle())
-                            .text_color(ui::text_secondary())
-                            .child(preview.driver_label),
-                    )
-                    .child(preview.status_label)
-                    .when(preview.turn_count > 0, |el| {
-                        el.child(format!("#{}", preview.turn_count))
-                    }),
-            );
-        if preview.last_user.is_none() && preview.last_assistant.is_none() {
-            body = body.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(ui::font_px(11.0))
-                    .text_color(ui::text_muted())
-                    .child(t("agentSession", "emptyHint")),
-            );
-        } else {
-            if let Some(user) = preview.last_user.as_ref() {
-                body = body.child(
-                    div()
-                        .px(px(7.0))
-                        .py(px(4.0))
-                        .rounded(px(5.0))
-                        .bg(ui::bg_surface())
-                        .border_1()
-                        .border_color(ui::border_subtle())
-                        .text_size(ui::font_px(10.5))
-                        .text_color(ui::text_primary())
-                        .overflow_hidden()
-                        .child(user.clone()),
-                );
-            }
-            if let Some(assistant) = preview.last_assistant.as_ref() {
-                body = body.child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .text_size(ui::font_px(10.5))
-                        .text_color(ui::text_secondary())
-                        .child(assistant.clone()),
-                );
-            }
-        }
-        return body.into_any_element();
+        return render_agent_mini_screen(info, preview, style, area, has_overlay_label_bar);
     }
     match info.grid.as_ref() {
         Some((emulator, theme)) => div()
@@ -419,7 +294,7 @@ fn mini_screen(info: &MiniPaneInfo, style: &TerminalStyle, area: Size<Pixels>) -
             .w(area.width)
             .h(area.height)
             .child(MiniTerminalElement::new(
-                gpui::SharedString::from(format!("mini-term-{}", info.pane_id)),
+                SharedString::from(format!("mini-term-{}", info.pane_id)),
                 emulator.clone(),
                 style.clone(),
                 theme.clone(),
@@ -436,6 +311,1243 @@ fn mini_screen(info: &MiniPaneInfo, style: &TerminalStyle, area: Size<Pixels>) -
             .child(t("projectList", "preview.notStarted"))
             .into_any_element(),
     }
+}
+
+// ─── GUI Agent 微缩对话画布 ──────────────────────────────────────
+
+/// 组合顶栏身份文案：模型名若已包含驱动前缀（如「Claude Sonnet」）则不重复拼接。
+fn format_agent_header_model<'a>(driver: &'a str, model: Option<&'a str>) -> Option<&'a str> {
+    let model = model.map(str::trim).filter(|m| !m.is_empty())?;
+    let drv_lower = driver.to_ascii_lowercase();
+    let mdl_lower = model.to_ascii_lowercase();
+    if mdl_lower == drv_lower {
+        None
+    } else {
+        Some(model)
+    }
+}
+
+fn agent_status_label(status: AgentRunStatus) -> &'static str {
+    match status {
+        AgentRunStatus::Detached => t("agentSession", "statusDetached"),
+        AgentRunStatus::Connecting => t("agentSession", "statusConnecting"),
+        AgentRunStatus::Idle => t("agentSession", "statusIdle"),
+        AgentRunStatus::Working => t("agentSession", "statusWorking"),
+        AgentRunStatus::Stopping => t("agentSession", "statusStopping"),
+        AgentRunStatus::Error => t("agentSession", "statusError"),
+    }
+}
+
+fn small_status_dot(kind: StatusKind, color: Hsla, contrast: Hsla, size_px: f32) -> StatusDot {
+    StatusDot::new(kind)
+        .size(px(size_px))
+        .color(color)
+        .contrast(contrast)
+}
+
+fn render_agent_mini_screen(
+    info: &MiniPaneInfo,
+    preview: &AgentPanePreview,
+    style: &TerminalStyle,
+    area: Size<Pixels>,
+    has_overlay_label_bar: bool,
+) -> AnyElement {
+    let snap = &preview.snapshot;
+    let tokens = ChatTokens::resolve_with(false, preview.chat_contrast);
+    let density = PreviewDensity::for_area(f32::from(area.width), f32::from(area.height));
+    let vendor = Some(crate::agent_session::driver_vendor(snap.driver)).or(info.vendor);
+    let mono = style.font_family.clone();
+
+    let mut root = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(tokens.canvas_solid)
+        .when(has_overlay_label_bar, |el| el.pt(px(20.0)));
+
+    if density == PreviewDensity::Micro {
+        return root
+            .child(render_agent_micro_body(snap, tokens, &mono))
+            .into_any_element();
+    }
+
+    // Tab 悬浮单卡画完整紧凑顶栏；项目拼图已带顶部 label_bar，省去重复顶栏以留出对话空间
+    if !has_overlay_label_bar {
+        root = root.child(render_agent_header(info, snap, vendor, tokens, &mono));
+    }
+
+    // 中间微缩对话画布
+    let canvas_body = if snap.is_empty_chat() {
+        render_agent_empty_canvas(snap, vendor, tokens, density)
+    } else {
+        render_agent_entries(snap, tokens, &mono, density)
+    };
+    root = root.child(canvas_body);
+
+    // 固定贴底的高优先级状态 / 活动 / 元信息栏
+    root = root.child(render_agent_footer(
+        snap,
+        tokens,
+        &mono,
+        density,
+        has_overlay_label_bar,
+    ));
+
+    root.into_any_element()
+}
+
+fn render_agent_header(
+    info: &MiniPaneInfo,
+    snap: &AgentPanePreviewSnapshot,
+    vendor: Option<AiVendor>,
+    tokens: ChatTokens,
+    mono: &SharedString,
+) -> AnyElement {
+    let driver = snap.driver.label();
+    let model = format_agent_header_model(driver, snap.model_label.as_deref());
+    let model_has_driver = model
+        .map(|m| m.to_ascii_lowercase().starts_with(&driver.to_ascii_lowercase()))
+        .unwrap_or(false);
+
+    let (status_text, status_color) = if snap.footer.is_attention() {
+        let label = match &snap.footer {
+            PreviewFooter::Pending(PendingPreview::PlanApproval { .. }) => {
+                t("agentSession", "promptReviewPlan").to_string()
+            }
+            PreviewFooter::Pending(PendingPreview::UserQuestion { .. })
+            | PreviewFooter::AsyncQuestion { .. } => {
+                t("agentSession", "waitingQuestion").to_string()
+            }
+            _ => t("agentSession", "waitingApproval").to_string(),
+        };
+        (Some(label), ui::color_attention())
+    } else if snap.footer.is_error() {
+        (
+            Some(t("agentSession", "statusError").to_string()),
+            ui::color_error(),
+        )
+    } else if snap.status == AgentRunStatus::Working {
+        (
+            Some(t("agentSession", "statusWorking").to_string()),
+            ui::color_ai_working(),
+        )
+    } else if snap.status == AgentRunStatus::Idle && snap.turn_count > 0 {
+        // 空闲且已有对话时，左侧绿勾与底栏耗时已足够表达状态，顶栏只留轮次更清爽
+        (None, tokens.text_muted)
+    } else {
+        (
+            Some(agent_status_label(snap.status).to_string()),
+            tokens.text_muted,
+        )
+    };
+
+    let mut left = div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .min_w(px(0.0))
+        .flex_1()
+        .overflow_hidden()
+        .child(small_status_dot(
+            ui::status_kind(info.light),
+            ui::status_color(info.light),
+            tokens.card_bg,
+            10.5,
+        ))
+        .child(
+            BrandIcon::new(vendor)
+                .size(px(12.0))
+                .color(tokens.text_strong),
+        );
+
+    if let Some(m) = model {
+        if model_has_driver {
+            left = left.child(
+                div()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(ui::font_px(10.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.text_strong)
+                    .child(m.to_string()),
+            );
+        } else {
+            left = left
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(ui::font_px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tokens.text_strong)
+                        .child(driver),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(ui::font_px(10.0))
+                        .text_color(tokens.text_hint)
+                        .child("·"),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(ui::font_px(10.0))
+                        .text_color(tokens.text_muted)
+                        .child(m.to_string()),
+                );
+        }
+    } else {
+        left = left.child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(ui::font_px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tokens.text_strong)
+                .child(driver),
+        );
+    }
+
+    let mut right = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.0))
+        .text_size(ui::font_px(9.5));
+
+    if snap.has_active_goal {
+        right = right.child(icon(ICON_GOAL, 10.0, tokens.theme_accent));
+    }
+
+    if let Some(label) = status_text {
+        right = right.child(
+            div()
+                .font_weight(if snap.footer.is_attention() || snap.footer.is_error() {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(status_color)
+                .child(label),
+        );
+    }
+
+    if snap.turn_count > 0 {
+        right = right.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(tokens.text_hint)
+                .child(format!("#{}", snap.turn_count)),
+        );
+    }
+
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(5.5))
+        .bg(tokens.card_bg)
+        .border_b_1()
+        .border_color(tokens.border_soft)
+        .child(left)
+        .child(right)
+        .into_any_element()
+}
+
+fn render_agent_empty_canvas(
+    snap: &AgentPanePreviewSnapshot,
+    vendor: Option<AiVendor>,
+    tokens: ChatTokens,
+    density: PreviewDensity,
+) -> AnyElement {
+    let mut box_el = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(5.0))
+        .px(px(14.0))
+        .overflow_hidden()
+        .child(
+            div()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(tokens.muted_bg)
+                .border_1()
+                .border_color(tokens.border_soft)
+                .child(
+                    BrandIcon::new(vendor)
+                        .size(px(14.0))
+                        .color(tokens.text_strong),
+                ),
+        )
+        .child(
+            div()
+                .text_size(ui::font_px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tokens.text_body)
+                .child(tr!(
+                    "agentSession",
+                    "emptyTitle",
+                    agent = snap.driver.label()
+                )),
+        );
+
+    if density == PreviewDensity::Full {
+        box_el = box_el.child(
+            div()
+                .text_size(ui::font_px(9.5))
+                .text_color(tokens.text_muted)
+                .child(t("agentSession", "emptyHint")),
+        );
+    }
+
+    box_el.into_any_element()
+}
+
+fn render_agent_entries(
+    snap: &AgentPanePreviewSnapshot,
+    tokens: ChatTokens,
+    mono: &SharedString,
+    density: PreviewDensity,
+) -> AnyElement {
+    let mut canvas = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(if density == PreviewDensity::Full { 5.5 } else { 4.0 }))
+        .px(px(if density == PreviewDensity::Full { 10.0 } else { 7.0 }))
+        .py(px(if density == PreviewDensity::Full { 7.0 } else { 5.0 }))
+        .overflow_hidden();
+
+    match density {
+        PreviewDensity::Full => {
+            for entry in &snap.entries {
+                canvas = canvas.child(render_agent_entry(entry, tokens, mono, density));
+            }
+        }
+        PreviewDensity::Compact => {
+            // 中等分屏格去掉淡色上文承接，保留用户气泡 + 最末一条主要进展
+            let user = snap
+                .entries
+                .iter()
+                .find(|e| matches!(e, PreviewEntry::UserBubble { .. }));
+            let latest_output = snap.entries.iter().rev().find(|e| {
+                !matches!(
+                    e,
+                    PreviewEntry::PreviousContext { .. } | PreviewEntry::UserBubble { .. }
+                )
+            });
+            if let Some(u) = user {
+                canvas = canvas.child(render_agent_entry(u, tokens, mono, density));
+            }
+            if let Some(out) = latest_output {
+                canvas = canvas.child(render_agent_entry(out, tokens, mono, density));
+            }
+        }
+        PreviewDensity::Micro => {}
+    }
+
+    canvas.into_any_element()
+}
+
+fn render_agent_entry(
+    entry: &PreviewEntry,
+    tokens: ChatTokens,
+    mono: &SharedString,
+    density: PreviewDensity,
+) -> AnyElement {
+    match entry {
+        PreviewEntry::PreviousContext { text } => div()
+            .flex_none()
+            .pl(px(6.0))
+            .border_l_2()
+            .border_color(tokens.border_soft)
+            .text_size(ui::font_px(9.5))
+            .line_height(relative(1.35))
+            .text_color(tokens.text_hint)
+            .max_h(px(27.0))
+            .overflow_hidden()
+            .child(text.clone())
+            .into_any_element(),
+
+        PreviewEntry::UserBubble {
+            text,
+            attachment_count,
+            image_count,
+        } => {
+            let mut bubble = div()
+                .max_w(relative(0.86))
+                .px(px(8.0))
+                .py(px(4.5))
+                .rounded(px(8.0))
+                .bg(tokens.user_bubble_bg)
+                .border_1()
+                .border_color(tokens.user_bubble_border)
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .overflow_hidden();
+
+            if let Some(body) = text.as_ref() {
+                bubble = bubble.child(
+                    div()
+                        .min_w(px(0.0))
+                        .text_size(ui::font_px(10.5))
+                        .line_height(relative(1.36))
+                        .text_color(tokens.text_strong)
+                        .max_h(px(if density == PreviewDensity::Full {
+                            32.0
+                        } else {
+                            20.0
+                        }))
+                        .overflow_hidden()
+                        .child(body.clone()),
+                );
+            }
+
+            if *attachment_count > 0 {
+                let (shape, badge_label) = if *image_count > 0 && text.is_none() {
+                    (
+                        ICON_IMAGE,
+                        if *image_count == 1 {
+                            t("agentSession", "railImageMessage").to_string()
+                        } else {
+                            format!(
+                                "{} ×{}",
+                                t("agentSession", "railImageMessage"),
+                                image_count
+                            )
+                        },
+                    )
+                } else if *image_count > 0 {
+                    (ICON_IMAGE, format!("×{image_count}"))
+                } else {
+                    (ICON_PAPERCLIP, format!("×{attachment_count}"))
+                };
+                bubble = bubble.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .text_size(ui::font_px(9.0))
+                        .text_color(tokens.text_muted)
+                        .child(icon(shape, 9.5, tokens.text_muted))
+                        .child(badge_label),
+                );
+            }
+
+            div()
+                .flex_none()
+                .w_full()
+                .flex()
+                .justify_end()
+                .child(bubble)
+                .into_any_element()
+        }
+
+        PreviewEntry::ToolRunSummary {
+            headline,
+            shared_category,
+            failed,
+            interrupted,
+            live,
+        } => {
+            let text = run_headline_text(headline, *live);
+            let counts = run_call_counts_text(*failed, *interrupted);
+            let cat_icon = run_category_icon(shared_category.unwrap_or(RunCategory::Tool));
+            let succeeded = !live && *failed == 0 && *interrupted == 0;
+
+            let mut row = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(4.5))
+                .px(px(2.0))
+                .min_w(px(0.0))
+                .text_size(ui::font_px(9.5))
+                .text_color(tokens.text_muted)
+                .child(icon(cat_icon, 10.5, tokens.text_subtle))
+                .child(div().min_w(px(0.0)).flex_1().truncate().child(text));
+
+            if let Some(counts_str) = counts {
+                row = row.child(
+                    div()
+                        .flex_none()
+                        .text_color(if *failed > 0 {
+                            tokens.error_icon
+                        } else {
+                            tokens.text_hint
+                        })
+                        .child(counts_str),
+                );
+            } else if succeeded {
+                row = row.child(icon(ICON_CHECK, 10.0, tokens.success));
+            }
+            row.into_any_element()
+        }
+
+        PreviewEntry::ToolStep {
+            category,
+            label,
+            status,
+            duration_ms,
+        } => {
+            let (border_color, icon_color) = match status {
+                ToolStatus::Running => (
+                    ui::with_alpha(ui::color_ai_working(), 0.35),
+                    ui::color_ai_working(),
+                ),
+                ToolStatus::WaitingApproval => (
+                    ui::with_alpha(ui::color_attention(), 0.45),
+                    ui::color_attention(),
+                ),
+                ToolStatus::Failed | ToolStatus::Denied => (
+                    ui::with_alpha(ui::color_error(), 0.35),
+                    tokens.error_icon,
+                ),
+                ToolStatus::Completed | ToolStatus::Interrupted => {
+                    (tokens.border_soft, tokens.text_muted)
+                }
+            };
+
+            let mut mid = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .items_baseline()
+                .gap(px(4.0))
+                .overflow_hidden();
+
+            if let Some(mcp) = label.mcp.as_ref() {
+                mid = mid.child(
+                    div()
+                        .flex_none()
+                        .text_size(ui::font_px(9.5))
+                        .text_color(tokens.text_muted)
+                        .child(format!("{} / {}", mcp.server, mcp.tool)),
+                );
+            } else if let Some(verb) = label.verb {
+                mid = mid.child(
+                    div()
+                        .flex_none()
+                        .text_size(ui::font_px(9.5))
+                        .text_color(tokens.text_muted)
+                        .child(tool_row_verb_text(verb)),
+                );
+            }
+
+            if !label.target.is_empty() {
+                let use_mono = label.is_command || label.file_path.is_some();
+                mid = mid.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(ui::font_px(10.0))
+                        .text_color(tokens.text_body)
+                        .when(use_mono, |el| el.font_family(mono.clone()))
+                        .child(label.target.clone()),
+                );
+            }
+
+            let tail: AnyElement = match status {
+                ToolStatus::Running => small_status_dot(
+                    StatusKind::AiWorking,
+                    ui::color_ai_working(),
+                    tokens.canvas_solid,
+                    9.0,
+                )
+                .into_any_element(),
+                ToolStatus::WaitingApproval => small_status_dot(
+                    StatusKind::Attention,
+                    ui::color_attention(),
+                    tokens.canvas_solid,
+                    9.0,
+                )
+                .into_any_element(),
+                ToolStatus::Failed | ToolStatus::Denied => {
+                    icon(ICON_CLOSE, 9.5, tokens.error_icon).into_any_element()
+                }
+                ToolStatus::Interrupted => div()
+                    .text_size(ui::font_px(9.0))
+                    .text_color(tokens.text_hint)
+                    .child("—")
+                    .into_any_element(),
+                ToolStatus::Completed => match duration_ms {
+                    Some(ms) if *ms > 0 => div()
+                        .font_family(mono.clone())
+                        .text_size(ui::font_px(9.0))
+                        .text_color(tokens.text_hint)
+                        .child(format_tool_duration(*ms))
+                        .into_any_element(),
+                    _ => icon(ICON_CHECK, 9.5, tokens.success).into_any_element(),
+                },
+            };
+
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(6.5))
+                .py(px(3.5))
+                .rounded(px(5.0))
+                .bg(tokens.chip_bg)
+                .border_1()
+                .border_color(border_color)
+                .child(icon(tool_category_icon(*category), 10.5, icon_color))
+                .child(mid)
+                .child(div().flex_none().child(tail))
+                .into_any_element()
+        }
+
+        PreviewEntry::PlanProgress {
+            completed,
+            total,
+            active_label,
+        } => {
+            let ratio = (*completed as f32 / (*total).max(1) as f32).clamp(0.0, 1.0);
+            let bar_color = if *completed >= *total {
+                tokens.success
+            } else {
+                ui::color_ai_working()
+            };
+            let mut top = div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .min_w(px(0.0))
+                .child(icon(ICON_LIST_CHECKS, 10.5, tokens.text_muted))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(mono.clone())
+                        .text_size(ui::font_px(9.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tokens.text_strong)
+                        .child(format!("{completed}/{total}")),
+                );
+            if let Some(lbl) = active_label.as_ref() {
+                top = top.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(ui::font_px(9.5))
+                        .text_color(tokens.text_body)
+                        .child(lbl.clone()),
+                );
+            }
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(3.5))
+                .px(px(6.5))
+                .py(px(4.0))
+                .rounded(px(5.0))
+                .bg(tokens.task_dock_bg)
+                .border_1()
+                .border_color(tokens.border_soft)
+                .child(top)
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(2.0))
+                        .rounded_full()
+                        .bg(tokens.border_soft)
+                        .overflow_hidden()
+                        .child(div().h_full().w(relative(ratio)).bg(bar_color)),
+                )
+                .into_any_element()
+        }
+
+        PreviewEntry::ThinkingSnippet { text, live } => {
+            let body = text
+                .clone()
+                .unwrap_or_else(|| t("agentSession", "thinkingRunning").to_string());
+            div()
+                .flex_none()
+                .flex()
+                .items_start()
+                .gap(px(5.0))
+                .px(px(2.0))
+                .min_w(px(0.0))
+                .child(
+                    div().pt(px(1.5)).child(icon(
+                        ICON_BRAIN,
+                        10.5,
+                        if *live {
+                            ui::color_ai_working()
+                        } else {
+                            tokens.text_subtle
+                        },
+                    )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(ui::font_px(10.0))
+                        .line_height(relative(1.38))
+                        .text_color(tokens.text_muted)
+                        .max_h(px(30.0))
+                        .overflow_hidden()
+                        .child(body),
+                )
+                .into_any_element()
+        }
+
+        PreviewEntry::AssistantProse { text, .. } => div()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .px(px(2.0))
+            .text_size(ui::font_px(10.5))
+            .line_height(relative(1.42))
+            .text_color(tokens.text_body)
+            .overflow_hidden()
+            .child(text.clone())
+            .into_any_element(),
+    }
+}
+
+fn format_retry_banner_text(
+    parts: Option<mt_app_core::agent_session::RetryStatusParts>,
+    fallback: Option<&str>,
+) -> String {
+    if let Some(p) = parts {
+        let kind = t(
+            "agentSession",
+            if p.server_busy {
+                "retryKindServerBusy"
+            } else {
+                "retryKindRateLimited"
+            },
+        );
+        return match (p.remaining_secs, p.attempt) {
+            (Some(secs), Some((attempt, max))) => tr!(
+                "agentSession",
+                "retryInCount",
+                kind = kind,
+                duration = format_run_duration_secs(secs),
+                attempt = attempt,
+                max = max
+            ),
+            (Some(secs), None) => tr!(
+                "agentSession",
+                "retryIn",
+                kind = kind,
+                duration = format_run_duration_secs(secs)
+            ),
+            (None, Some((attempt, max))) => tr!(
+                "agentSession",
+                "retryingCount",
+                kind = kind,
+                attempt = attempt,
+                max = max
+            ),
+            (None, None) => tr!("agentSession", "retrying", kind = kind),
+        };
+    }
+    fallback
+        .map(str::to_string)
+        .unwrap_or_else(|| t("agentSession", "retryKindRateLimited").to_string())
+}
+
+fn render_diff_chip(diff: PreviewDiffStats, tokens: ChatTokens, mono: &SharedString, show_files: bool) -> AnyElement {
+    let mut row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.0))
+        .text_size(ui::font_px(9.5))
+        .child(icon(ICON_DIFF, 10.0, tokens.text_subtle));
+    if show_files && diff.files > 0 {
+        let key = if diff.files == 1 {
+            "changedFilesCountOne"
+        } else {
+            "changedFilesCount"
+        };
+        row = row.child(
+            div()
+                .text_color(tokens.text_muted)
+                .child(tr!("agentSession", key, count = diff.files)),
+        );
+    }
+    if diff.added > 0 {
+        row = row.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(tokens.diff_added)
+                .child(format!("+{}", diff.added)),
+        );
+    }
+    if diff.removed > 0 {
+        row = row.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(tokens.diff_removed)
+                .child(format!("-{}", diff.removed)),
+        );
+    }
+    row.into_any_element()
+}
+
+fn render_agent_footer(
+    snap: &AgentPanePreviewSnapshot,
+    tokens: ChatTokens,
+    mono: &SharedString,
+    density: PreviewDensity,
+    has_overlay_label_bar: bool,
+) -> AnyElement {
+    let px_h = if density == PreviewDensity::Full {
+        10.0
+    } else {
+        7.0
+    };
+
+    // P1 / P2：等待用户审批 / 计划审阅 / 回答问题 —— 醒目琥珀高亮带
+    match &snap.footer {
+        PreviewFooter::Pending(pending) => {
+            let (shape, heading, detail, use_mono) = match pending {
+                PendingPreview::ToolApproval { kind, target, .. } => {
+                    let h = match kind {
+                        ApprovalPreviewKind::Command => t("agentSession", "promptRunCommand"),
+                        ApprovalPreviewKind::FileChange => {
+                            t("agentSession", "promptApplyFileChanges")
+                        }
+                        ApprovalPreviewKind::Generic => t("agentSession", "waitingApproval"),
+                    };
+                    (
+                        ICON_SHIELD_QUESTION,
+                        h.to_string(),
+                        target.clone(),
+                        matches!(
+                            kind,
+                            ApprovalPreviewKind::Command | ApprovalPreviewKind::FileChange
+                        ),
+                    )
+                }
+                PendingPreview::PlanApproval { excerpt } => (
+                    ICON_LIST_CHECKS,
+                    t("agentSession", "promptReviewPlan").to_string(),
+                    excerpt.clone(),
+                    false,
+                ),
+                PendingPreview::UserQuestion { question, count } => {
+                    let h = if *count > 1 {
+                        tr!("agentSession", "promptQuestionCount", count = count)
+                    } else {
+                        t("agentSession", "waitingQuestion").to_string()
+                    };
+                    (ICON_MESSAGE_QUESTION, h, question.clone(), false)
+                }
+            };
+            return render_alert_footer(
+                ui::color_attention(),
+                shape,
+                heading,
+                detail,
+                use_mono,
+                tokens,
+                mono,
+                px_h,
+            );
+        }
+        PreviewFooter::AsyncQuestion { question, count } => {
+            let heading = if *count > 1 {
+                tr!("agentSession", "promptQuestionCount", count = count)
+            } else {
+                t("agentSession", "waitingQuestion").to_string()
+            };
+            return render_alert_footer(
+                ui::color_attention(),
+                ICON_MESSAGE_QUESTION,
+                heading,
+                question.clone(),
+                false,
+                tokens,
+                mono,
+                px_h,
+            );
+        }
+        PreviewFooter::Error { message } => {
+            return render_alert_footer(
+                ui::color_error(),
+                ICON_CIRCLE_ALERT,
+                t("agentSession", "statusError").to_string(),
+                Some(message.clone()),
+                false,
+                tokens,
+                mono,
+                px_h,
+            );
+        }
+        _ => {}
+    }
+
+    // 常规底栏：左侧实时活动 / 改动统计，右侧元信息（排队 / 上下文 / 拼图轮次）
+    let mut left = div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .min_w(px(0.0))
+        .flex_1()
+        .overflow_hidden()
+        .text_size(ui::font_px(9.5));
+
+    let mut diff_shown_on_left = false;
+    match &snap.footer {
+        PreviewFooter::Compacting => {
+            left = left
+                .child(small_status_dot(
+                    StatusKind::AiWorking,
+                    ui::color_ai_working(),
+                    tokens.card_bg,
+                    8.5,
+                ))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_color(tokens.text_body)
+                        .child(t("agentSession", "compactingContext")),
+                );
+        }
+        PreviewFooter::RateLimit {
+            parts,
+            fallback_banner,
+        } => {
+            let msg = format_retry_banner_text(*parts, fallback_banner.as_deref());
+            left = left
+                .child(icon(ICON_TRIANGLE_ALERT, 10.5, ui::color_warning()))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_color(tokens.chat_warning)
+                        .child(msg),
+                );
+        }
+        PreviewFooter::Live(live) => {
+            let label = match live {
+                LiveActivityPreview::Thinking => t("agentSession", "thinkingRunning").to_string(),
+                LiveActivityPreview::Connecting => {
+                    t("agentSession", "connectingSession").to_string()
+                }
+                LiveActivityPreview::Stopping => t("agentSession", "statusStopping").to_string(),
+                LiveActivityPreview::RunningTool { label, .. }
+                    if density == PreviewDensity::Compact =>
+                {
+                    if !label.target.is_empty() {
+                        label.target.clone()
+                    } else {
+                        t("agentSession", "statusWorking").to_string()
+                    }
+                }
+                LiveActivityPreview::RunningTool { .. } | LiveActivityPreview::Working => {
+                    match snap.turn_elapsed_ms {
+                        Some(ms) => tr!(
+                            "agentSession",
+                            "turnWorkingFor",
+                            duration = format_turn_elapsed(ms)
+                        ),
+                        None => t("agentSession", "statusWorking").to_string(),
+                    }
+                }
+            };
+            left = left
+                .child(small_status_dot(
+                    StatusKind::AiWorking,
+                    ui::color_ai_working(),
+                    tokens.card_bg,
+                    8.5,
+                ))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_color(tokens.text_muted)
+                        .child(label),
+                );
+        }
+        PreviewFooter::Idle => {
+            if let Some(diff) = snap.turn_diff {
+                diff_shown_on_left = true;
+                left = left.child(render_diff_chip(
+                    diff,
+                    tokens,
+                    mono,
+                    density == PreviewDensity::Full,
+                ));
+            } else {
+                let summary = match (snap.last_turn_status, snap.turn_elapsed_ms) {
+                    (Some(TurnStatus::Completed), Some(ms)) => tr!(
+                        "agentSession",
+                        "turnWorkedFor",
+                        duration = format_turn_elapsed(ms)
+                    ),
+                    (Some(TurnStatus::Interrupted), Some(ms)) => tr!(
+                        "agentSession",
+                        "turnInterruptedAfter",
+                        duration = format_turn_elapsed(ms)
+                    ),
+                    (Some(TurnStatus::Interrupted), None) => {
+                        t("agentSession", "turnInterrupted").to_string()
+                    }
+                    (Some(TurnStatus::Failed), Some(ms)) => tr!(
+                        "agentSession",
+                        "turnFailedAfter",
+                        duration = format_turn_elapsed(ms)
+                    ),
+                    (Some(TurnStatus::Failed), None) => {
+                        t("agentSession", "turnFailed").to_string()
+                    }
+                    (Some(TurnStatus::Completed), None) => {
+                        t("agentSession", "turnDone").to_string()
+                    }
+                    _ => agent_status_label(snap.status).to_string(),
+                };
+                left = left.child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_color(tokens.text_muted)
+                        .child(summary),
+                );
+            }
+        }
+        PreviewFooter::Pending(_)
+        | PreviewFooter::AsyncQuestion { .. }
+        | PreviewFooter::Error { .. } => {}
+    }
+
+    let mut right = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(ui::font_px(9.0));
+
+    if diff_shown_on_left
+        && density == PreviewDensity::Full
+        && let Some(ms) = snap.turn_elapsed_ms
+    {
+        right = right.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(tokens.text_hint)
+                .child(format_turn_elapsed(ms)),
+        );
+    }
+
+    if !diff_shown_on_left
+        && density == PreviewDensity::Full
+        && let Some(diff) = snap.turn_diff
+    {
+        right = right.child(render_diff_chip(diff, tokens, mono, false));
+    }
+
+    if snap.queued_count > 0 {
+        let q_text = if snap.queue_paused {
+            tr!("agentSession", "queuePausedCount", count = snap.queued_count)
+        } else {
+            tr!("agentSession", "queuedCount", count = snap.queued_count)
+        };
+        right = right.child(
+            div()
+                .px(px(4.5))
+                .py(px(1.0))
+                .rounded(px(3.0))
+                .bg(tokens.pill_bg)
+                .text_color(if snap.queue_paused {
+                    ui::color_attention()
+                } else {
+                    tokens.text_muted
+                })
+                .child(q_text),
+        );
+    }
+
+    if let Some(pct) = snap.context_percent {
+        let pct_color = if pct >= 92 {
+            ui::color_error()
+        } else if pct >= 80 {
+            ui::color_warning()
+        } else {
+            tokens.text_hint
+        };
+        right = right.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(pct_color)
+                .child(format!("{pct}%")),
+        );
+    }
+
+    if has_overlay_label_bar && snap.turn_count > 0 {
+        right = right.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(tokens.text_hint)
+                .child(format!("#{}", snap.turn_count)),
+        );
+    }
+
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .px(px(px_h))
+        .py(px(4.5))
+        .bg(tokens.card_bg)
+        .border_t_1()
+        .border_color(tokens.border_soft)
+        .child(left)
+        .child(right)
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_alert_footer(
+    accent: Hsla,
+    shape: &'static [mt_ui::icons::Shape],
+    heading: String,
+    detail: Option<String>,
+    use_mono: bool,
+    tokens: ChatTokens,
+    mono: &SharedString,
+    px_h: f32,
+) -> AnyElement {
+    let mut row = div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .pl(px(px_h + 1.0))
+        .pr(px(px_h))
+        .py(px(5.0))
+        .bg(ui::with_alpha(accent, 0.14))
+        .border_t_1()
+        .border_color(ui::with_alpha(accent, 0.35))
+        .min_w(px(0.0))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(3.0))
+                .bg(accent),
+        )
+        .child(icon(shape, 11.0, accent))
+        .child(
+            div()
+                .flex_none()
+                .text_size(ui::font_px(9.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(accent)
+                .child(heading),
+        );
+
+    if let Some(d) = detail {
+        row = row.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(ui::font_px(9.5))
+                .text_color(tokens.text_strong)
+                .when(use_mono, |el| el.font_family(mono.clone()))
+                .child(d),
+        );
+    }
+
+    row.into_any_element()
+}
+
+/// 极端窄/矮拼图格的微型降级布局：只呈现最核心的一条状态或最新进展。
+fn render_agent_micro_body(
+    snap: &AgentPanePreviewSnapshot,
+    tokens: ChatTokens,
+    mono: &SharedString,
+) -> AnyElement {
+    let (accent, text, use_mono) = match &snap.footer {
+        PreviewFooter::Pending(PendingPreview::ToolApproval { target, .. }) => (
+            Some(ui::color_attention()),
+            target
+                .clone()
+                .unwrap_or_else(|| t("agentSession", "waitingApproval").to_string()),
+            true,
+        ),
+        PreviewFooter::Pending(PendingPreview::PlanApproval { .. }) => (
+            Some(ui::color_attention()),
+            t("agentSession", "promptReviewPlan").to_string(),
+            false,
+        ),
+        PreviewFooter::Pending(PendingPreview::UserQuestion { question, .. })
+        | PreviewFooter::AsyncQuestion { question, .. } => (
+            Some(ui::color_attention()),
+            question
+                .clone()
+                .unwrap_or_else(|| t("agentSession", "waitingQuestion").to_string()),
+            false,
+        ),
+        PreviewFooter::Error { message } => (Some(ui::color_error()), message.clone(), false),
+        _ => {
+            let line = snap.entries.iter().rev().find_map(|e| match e {
+                PreviewEntry::AssistantProse { text, .. } => Some((text.clone(), false)),
+                PreviewEntry::ToolStep { label, .. } if !label.target.is_empty() => {
+                    Some((label.target.clone(), label.is_command))
+                }
+                PreviewEntry::UserBubble { text: Some(t), .. } => Some((t.clone(), false)),
+                _ => None,
+            });
+            match line {
+                Some((t, m)) => (None, t, m),
+                None => (None, agent_status_label(snap.status).to_string(), false),
+            }
+        }
+    };
+
+    div()
+        .flex_1()
+        .min_h(px(0.0))
+        .px(px(6.0))
+        .py(px(4.0))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .when_some(accent, |el, c| el.bg(ui::with_alpha(c, 0.12)))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .text_size(ui::font_px(9.5))
+                .line_height(relative(1.3))
+                .text_color(accent.unwrap_or(tokens.text_body))
+                .when(use_mono, |el| el.font_family(mono.clone()))
+                .overflow_hidden()
+                .child(text),
+        )
+        .into_any_element()
 }
 
 /// 一个微缩格子:画面 + 顶部标签条 + 断开遮罩。
@@ -486,7 +1598,7 @@ fn mini_pane(info: &MiniPaneInfo, style: &TerminalStyle, area: Size<Pixels>) -> 
         .border_1()
         .border_color(ui::border_subtle())
         .bg(ui::bg_terminal())
-        .child(mini_screen(info, style, area))
+        .child(mini_screen(info, style, area, true))
         .child(label_bar)
         .when(info.exited, |el| {
             el.child(
@@ -641,7 +1753,7 @@ pub fn tab_preview_card(info: &MiniPaneInfo, style: &TerminalStyle) -> AnyElemen
         .w(area.width)
         .h(area.height)
         .overflow_hidden()
-        .child(mini_screen(info, style, area))
+        .child(mini_screen(info, style, area, false))
         .when(info.exited, |el| {
             el.child(
                 div()
@@ -1029,5 +2141,150 @@ mod tests {
             card.close_now();
             assert_eq!(card.anchor_of(&"a"), None, "卸掉之后没有锚点");
         });
+    }
+
+    #[test]
+    fn 顶栏模型名与驱动名去重() {
+        assert_eq!(format_agent_header_model("Claude", Some("claude")), None);
+        assert_eq!(format_agent_header_model("Claude", Some("   ")), None);
+        assert_eq!(
+            format_agent_header_model("Antigravity", Some("Gemini 4")),
+            Some("Gemini 4")
+        );
+        assert_eq!(
+            format_agent_header_model("Claude", Some("Claude Sonnet")),
+            Some("Claude Sonnet")
+        );
+    }
+
+    #[test]
+    fn 限流底栏文案格式化覆盖四类组合() {
+        use mt_app_core::agent_session::RetryStatusParts;
+
+        let with_countdown = format_retry_banner_text(
+            Some(RetryStatusParts {
+                remaining_secs: Some(15),
+                attempt: Some((2, 5)),
+                server_busy: false,
+            }),
+            None,
+        );
+        assert!(with_countdown.contains("15s"), "{with_countdown}");
+        assert!(with_countdown.contains("2/5"), "{with_countdown}");
+
+        let fallback = format_retry_banner_text(None, Some("Too many requests"));
+        assert_eq!(fallback, "Too many requests");
+    }
+
+    #[test]
+    fn 微缩对话画布可安全构树覆盖多状态与多尺寸() {
+        use mt_app_core::agent_session::{
+            AgentDriverKind, AgentThreadState, AgentTurn, ApprovalDetail, PendingInteraction,
+            TimelineItem, ToolCallMeta, ToolCategory,
+        };
+        use std::path::PathBuf;
+
+        let style = TerminalStyle::default();
+        let make_info = |snap: AgentPanePreviewSnapshot, light: StatusLight| MiniPaneInfo {
+            pane_id: "p1".into(),
+            label: "Antigravity 会话".into(),
+            light,
+            vendor: Some(crate::agent_session::driver_vendor(AgentDriverKind::AgyAcp)),
+            shows_ai: true,
+            grid: None,
+            agent_preview: Some(AgentPanePreview {
+                snapshot: snap,
+                chat_contrast: 100,
+            }),
+            exited: false,
+            hidden_count: 1,
+            hidden_top: Some(StatusLight::AiWorking),
+        };
+
+        // 1. 空会话（Tab 单卡 + 项目拼图大格/极小格）
+        let empty_state = AgentThreadState::new(
+            AgentSessionId("s-empty".into()),
+            "proj".into(),
+            AgentDriverKind::AgyAcp,
+            PathBuf::from("D:/repo"),
+            None,
+            1_000,
+        );
+        let empty_info = make_info(
+            build_agent_pane_preview(&empty_state, 2_000),
+            StatusLight::Idle,
+        );
+        let _ = tab_preview_card(&empty_info, &style);
+        let _ = mini_pane(&empty_info, &style, size(px(140.0), px(90.0)));
+
+        // 2. 运行中 + 待审批高亮态（Tab 单卡 + 项目拼图 2 分屏）
+        let mut active_state = empty_state;
+        active_state.status = AgentRunStatus::Working;
+        active_state.model = Some("Gemini 4".into());
+        active_state.turns.push(AgentTurn {
+            id: "t1".into(),
+            seq: 1,
+            status: TurnStatus::InProgress,
+            started_at_ms: 1_000,
+            items: vec![
+                TimelineItem::UserMessage {
+                    id: "u1".into(),
+                    text: "提交 git 并合入 main".into(),
+                    attachments: Vec::new(),
+                    reply_to: None,
+                },
+                TimelineItem::ToolCall {
+                    id: "tc1".into(),
+                    category: ToolCategory::Shell,
+                    name: "run_command".into(),
+                    summary: "git status".into(),
+                    input_json: r#"{"command":"git status"}"#.into(),
+                    output_text: String::new(),
+                    file_diff: None,
+                    status: ToolStatus::WaitingApproval,
+                    exit_code: None,
+                    duration_ms: None,
+                    started_at_ms: None,
+                    parent_tool_use_id: None,
+                    meta: ToolCallMeta::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        active_state
+            .pending_interactions
+            .push(PendingInteraction::ToolApproval {
+                request_id: "r1".into(),
+                tool_use_id: Some("tc1".into()),
+                tool_name: "run_command".into(),
+                title: "Run command".into(),
+                detail: ApprovalDetail::Command {
+                    command: "git status".into(),
+                    cwd: None,
+                    reason: None,
+                },
+                suggestions: Vec::new(),
+                decision_reason: None,
+                blocked_path: None,
+                available_decisions: Vec::new(),
+            });
+        let active_info = make_info(
+            build_agent_pane_preview(&active_state, 15_000),
+            StatusLight::Attention,
+        );
+        let _ = tab_preview_card(&active_info, &style);
+        let _ = project_preview_card(
+            "mini-term",
+            "D:/Git/mini-term",
+            Some(&MiniLayout::Split {
+                vertical: false,
+                sizes: vec![50.0, 50.0],
+                children: vec![
+                    MiniLayout::Leaf(Box::new(active_info)),
+                    MiniLayout::Leaf(Box::new(empty_info)),
+                ],
+            }),
+            &style,
+        );
     }
 }
